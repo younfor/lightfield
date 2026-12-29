@@ -119,9 +119,11 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(_ title: String, size: NSSize, sharingType: NSWindow.SharingType = .none) {
+    init(_ title: String, size: NSSize, sharingType: NSWindow.SharingType = .none,
+         nonactivating: Bool = true) {
         super.init(contentRect:NSRect(origin:.zero,size:size),
-                   styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+                   styleMask: nonactivating ? [.borderless, .nonactivatingPanel] : [.borderless],
+                   backing:.buffered,defer:false)
         self.title = title
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
