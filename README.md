@@ -19,6 +19,8 @@ cd lightfield
 - `~/.local/bin/lightfield-cli`
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
+独立宿主的定时画布和 Markdown 卡片在右下方显示「N 秒后关闭」，最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
+
 ## 常用用法
 
 ### 1. 慢速试映（轮廓 → 正文 → 水纹与锦鲤）

@@ -77,6 +77,48 @@ class TestStandaloneLightfieldE2E(unittest.TestCase):
         self.assertTrue(CLI_PATH.is_file())
         self.assertTrue(os.access(CLI_PATH, os.X_OK))
 
+    def test_native_dismiss_countdown(self):
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='lf-time-') as td:
+            sock = pathlib.Path(td) / 'overlay.sock'
+
+            def command(*args):
+                rc, response = _run_cli('--socket', str(sock), *args)
+                self.assertEqual(rc, 0, response)
+                return response
+
+            def wait_for(**expected):
+                end = time.monotonic() + 5
+                while time.monotonic() < end:
+                    status = command('status')['standalone']
+                    if all(status.get(k) == v for k, v in expected.items()):
+                        return
+                    time.sleep(0.08)
+                self.fail(f'{expected} not observed, last status: {status}')
+
+            try:
+                command('render', '--preview', '--duration', '3')
+                wait_for(lightfieldCountdown='3 秒后关闭')
+                wait_for(lightfieldCountdown='2 秒后关闭')
+                wait_for(lightfieldCountdown='1 秒后关闭')
+                wait_for(lightfieldActive=False, lightfieldCountdown='')
+
+                command('card', '--duration', '2', 'Countdown')
+                wait_for(cardCountdown='2 秒后关闭')
+                wait_for(cardCountdown='1 秒后关闭')
+                wait_for(overlayVisible=False, cardCountdown='')
+
+                command('render', '--preview', '--duration', '2')
+                wait_for(lightfieldCountdown='2 秒后关闭')
+                command('render', '--preview', '--duration', '0')
+                command('card', '--sticky', 'Pinned')
+                time.sleep(2.2)
+                wait_for(lightfieldActive=True, lightfieldCountdown='',
+                         overlayVisible=True, cardCountdown='')
+                command('clear', '--instant')
+                wait_for(lightfieldActive=False, overlayVisible=False)
+            finally:
+                command('quit')
+
     def test_full_standalone_host_lifecycle(self):
         with tempfile.TemporaryDirectory(dir='/tmp', prefix='lf-') as td:
             sock = pathlib.Path(td) / 'overlay.sock'
