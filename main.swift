@@ -20,11 +20,20 @@ func input(_ type:String) -> [String:Any] {
 let mode = args.first ?? "--demo"
 let payload:[String:Any]
 switch mode {
-case "--text", "--json", "--html": payload=input(mode)
+case "--text", "--json", "--html", "--canvas": payload=input(mode)
 case "--demo","--test": payload=["kind":"demo"]
-default: fail("Lightfield [--demo | --text | --html | --json]   (input on stdin)")
+default: fail("Lightfield [--demo | --canvas [width height] | --text | --html | --json]   (input on stdin)")
 }
 let test = mode == "--test"
+let freeform = mode == "--canvas"
+var design=NSSize(width:1140,height:680)
+if freeform && args.count > 1 {
+    guard args.count == 3, let w=Int(args[1]),let h=Int(args[2]),
+          (180...2400).contains(w), (100...1600).contains(h) else {
+        fail("Canvas expects width 180…2400 and height 100…1600")
+    }
+    design=NSSize(width:w,height:h)
+}
 class FieldPanel:NSPanel {
     var handle=NSRect.zero
     override func sendEvent(_ event:NSEvent) {
@@ -59,8 +68,8 @@ class Stage:NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessa
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
         let area=screen.visibleFrame
-        let scale = test ? 1 : min(1.1,area.width/1160,area.height/700)
-        let size=NSSize(width:round(1140*scale),height:round(680*scale))
+        let scale = test ? 1 : min(freeform ? 1.0 : 1.1,area.width/(design.width+20),area.height/(design.height+20))
+        let size=NSSize(width:round(design.width*scale),height:round(design.height*scale))
         let rect=NSRect(x:area.midX-size.width/2,y:area.midY-size.height/2,width:size.width,height:size.height)
         panel=FieldPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.backgroundColor = .clear
@@ -98,7 +107,7 @@ class Stage:NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessa
     func webView(_ webView:WKWebView, didFinish navigation:WKNavigation!) {
         let data = try! JSONSerialization.data(withJSONObject:payload)
         let json=String(decoding:data,as:UTF8.self)
-        web.evaluateJavaScript("start(\(json),\(test))") { _,error in
+        web.evaluateJavaScript("start(\(json),\(test),\(design.width),\(design.height))") { _,error in
             if let error=error { fail(error.localizedDescription) }
             if test { self.capture(0); return }
             // A new answer replaces only our previous panel, once it is ready.
@@ -113,6 +122,8 @@ class Stage:NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessa
                     dup2(null.fileDescriptor,STDERR_FILENO)
                 }
             }
+            // Only the demo and legacy layouts have a known feathered contour.
+            if freeform { return }
             self.timer=Timer.scheduledTimer(withTimeInterval:0.05,repeats:true) { _ in
                 if NSEvent.pressedMouseButtons != 0 { return }
                 let p=self.panel.mouseLocationOutsideOfEventStream

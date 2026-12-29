@@ -9,14 +9,14 @@ from pathlib import Path
 root = Path(__file__).resolve().parent
 binary = root / "build/Lightfield.app/Contents/MacOS/Lightfield"
 mode = sys.argv[1] if len(sys.argv) > 1 else "--demo"
-if mode not in ("--demo", "--text", "--html", "--json"):
-    sys.exit("Usage: ./show [--demo|--text|--html|--json]")
+if mode not in ("--demo", "--canvas", "--text", "--html", "--json"):
+    sys.exit("Usage: ./show [--demo|--canvas [width height]|--text|--html|--json]")
 if not binary.is_file():
     sys.exit("Build with ./build.sh first")
 content = b"" if mode == "--demo" else sys.stdin.buffer.read(4194305)
 if len(content) > 4194304:
     sys.exit("Answer exceeds 4 MiB")
-p = subprocess.Popen([binary, mode], cwd=root, start_new_session=True,
+p = subprocess.Popen([binary, mode, *sys.argv[2:]], cwd=root, start_new_session=True,
                      env={**os.environ, "LIGHTFIELD_NOTIFY": "1"},
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT)

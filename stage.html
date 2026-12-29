@@ -63,6 +63,10 @@ iframe{position:absolute;inset:115px 134px 135px;width:872px;height:430px;border
 .compact footer{top:439px}
 .compact #close{top:200px;right:202px}
 .compact .paper h1:last-child{margin:0}
+.freeform canvas,.freeform footer{display:none}
+.freeform iframe{inset:0;width:100%;height:100%}
+.freeform #close{top:8px;right:8px;width:32px;height:32px;padding:0;border-radius:50%;background:#162132bf;opacity:0;transition:opacity .15s}
+.freeform:hover #close,.freeform #close:focus-visible{opacity:.85}
 </style>
 <main id="stage">
 <canvas width="2280" height="1360"></canvas>
@@ -72,7 +76,7 @@ iframe{position:absolute;inset:115px 134px 135px;width:872px;height:430px;border
 </main>
 <script nonce="lightfield">
 const $=s=>document.querySelector(s), stage=$('#stage'), section=$('section'), canvas=$('canvas'), g=canvas.getContext('2d')
-const resize=()=>stage.style.transform='scale('+Math.min(innerWidth/1140,innerHeight/680)+')'
+const resize=()=>stage.style.transform='scale('+Math.min(innerWidth/stage.offsetWidth,innerHeight/stage.offsetHeight)+')'
 resize();addEventListener('resize',resize)
 g.scale(2,2)
 const PI=Math.PI,rad=PI/180,clamp=(x,l,h)=>Math.max(l,Math.min(h,x))
@@ -262,10 +266,14 @@ function fit(small){
   stage.classList.toggle('compact',small)
   post(small?'compact':'regular');dragBounds()
 }
-function paper(o){
-  fit(false);haze('#c0805d')
+function paper(o,w=1140,h=680){
+  const free=o.kind==='canvas'
+  stage.classList.toggle('freeform',free)
+  stage.style.width=w+'px';stage.style.height=h+'px';resize()
+  fit(false)
+  if(!free)haze('#c0805d')
   const text=v=>typeof v==='string'?v:''
-  if(o.kind==='html'){
+  if(free||o.kind==='html'){
     const frame=document.createElement('iframe')
     frame.setAttribute('sandbox','');frame.title='自定义回答'
     frame.srcdoc=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:20px/1.7 'PingFang SC';color:#fff9e9;margin:0;overflow-wrap:anywhere}summary{cursor:pointer}</style>`+text(o.body)
@@ -306,7 +314,7 @@ function show(n){
   document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',scene===i))
   ;[shadow,edit,()=>paper(quote)][scene]()
 }
-function start(o,test){
+function start(o,test,w,h){
   stage.classList.toggle('test',test)
   demo=o.kind==='demo'
   if(demo){
@@ -314,7 +322,7 @@ function start(o,test){
       const b=document.createElement('button');b.textContent=title;b.onclick=()=>show(i);$('nav').append(b)
     }
     show(0)
-  }else paper(o)
+  }else paper(o,w,h)
   dragBounds()
 }
 function dragBounds(){const r=$('#drag').getBoundingClientRect();post([r.x,r.y,r.width,r.height])}
@@ -357,6 +365,13 @@ function check(n){
     assert(!$('.paper i')&&$('.scroll').scrollHeight>$('.scroll').clientHeight,'long text')
     paper({kind:'html',body:'<h1>一行自定义排版</h1><details open><summary>展开</summary>HTML + SVG</details><svg width="300" height="120"><circle cx="60" cy="60" r="50" fill="#fba"/></svg>'})
     return 'long text, escaping and sandboxed HTML'
+  }
+  if(n===6){
+    paper({kind:'canvas',body:'<svg viewBox="0 0 720 360"><ellipse cx="360" cy="180" rx="340" ry="120" fill="#b34224"/></svg>'},720,360)
+    assert($('iframe').offsetWidth===720&&$('iframe').offsetHeight===360,'custom dimensions')
+    assert(!canvas.offsetWidth&&!$('footer').offsetWidth,'no preset backdrop or toolbar')
+    assert($('iframe').getAttribute('sandbox')==='','sandbox')
+    return 'custom canvas'
   }
   return 'done'
 }
