@@ -396,7 +396,14 @@ final class ThinkingIndicatorView: NSView {
 final class DismissCountdown {
     private var pending: DispatchWorkItem?
     private var labels: [NSTextField] = []
-    var visibleText: String { labels.first?.stringValue ?? "" }
+    // HTML cards provide a persistent inline field. Markdown still owns badges.
+    weak var inlineLabel: NSTextField?
+    var inlineColor: NSColor = .white { didSet { updateInlineColor() } }
+    private var urgent = false
+    private func updateInlineColor() {
+        inlineLabel?.textColor = urgent ? .systemOrange : inlineColor
+    }
+    var visibleText: String { inlineLabel?.stringValue ?? labels.first?.stringValue ?? "" }
 
     func addBadge(below rect: NSRect, in parent: NSView) {
         let badge = NSView(frame: NSRect(x: max(0, rect.maxX - 104),
@@ -418,6 +425,8 @@ final class DismissCountdown {
     func cancel() {
         pending?.cancel()
         pending = nil
+        inlineLabel?.stringValue = ""
+        urgent = false
         for label in labels { label.superview?.removeFromSuperview() }
         labels.removeAll()
     }
@@ -436,8 +445,11 @@ final class DismissCountdown {
             return
         }
         var next = deadline
-        if !labels.isEmpty {
+        if !labels.isEmpty || inlineLabel != nil {
             let remaining = Int(ceil(Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9))
+            urgent = remaining <= 5
+            inlineLabel?.stringValue = "\(remaining) 秒后关闭"
+            updateInlineColor()
             for label in labels {
                 label.stringValue = "\(remaining) 秒后关闭"
                 label.textColor = remaining <= 5 ? .systemOrange : .white

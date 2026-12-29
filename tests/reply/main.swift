@@ -35,7 +35,10 @@ card.onReply = { mode, question, quote, _ in
 card.onDisplay = { _ in
     check(!card.window.isKeyWindow, "passive presentation")
     let page = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
+    let status = card.footer.subviews.compactMap { $0 as? NSTextField }.first!
+    check(!card.countdownText.isEmpty, "countdown before reply")
     clickReply()
+    check(card.countdownText.isEmpty && status.isHidden, "no floating timer while editing")
     check(card.editingReply, "immediate keyboard focus")
     card.closeReplyBar()
     after(0.15) {
@@ -58,6 +61,9 @@ card.onDisplay = { _ in
                 typeKey("\r", 36)
                 after(0.12) {
                     check(sends == 1 && !card.editingReply, "one submission")
+                    check(!status.isHidden && status.stringValue.contains("已发送") &&
+                          card.footer.frame.maxY == page.frame.minY && card.countdownText.isEmpty,
+                          "sent feedback remains inside attached footer")
                     clickReply()
                     after(0.12) {
                         typeKey("\u{1b}", 53)
@@ -76,7 +82,7 @@ card.onDisplay = { _ in
 after(0.05) {
     let html = "<div style='height:140px;background:#133046;color:white;padding:24px'>追问输入测试 · <span>选区</span></div>"
     _ = card.show(["html": html, "width": 520, "height": 150, "requestMs": 0,
-                   "validationMs": 0.0], duration: 0) { exit(3) }
+                   "validationMs": 0.0], duration: 35) { exit(3) }
 }
 after(8) { exit(4) }
 app.run()
