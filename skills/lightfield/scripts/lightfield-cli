@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""lightfield-cli — Standalone macOS native desktop rendering CLI & universal Agent Skill.
+
+Renders:
+1. Lightfield staged static HTML + inline SVG answers (`render` / `prepare`)
+2. Native AppKit Markdown floating callout cards (`card`)
+3. Always-on-top Markdown floating notes window with preview/edit (`note`)
+4. Inline-Markdown lightweight floating toast pills (`toast`)
+5. Declarative screen annotations (`draw`: circle / box / arrow / spotlight / badge)
+
+Works completely standalone via the cached lightweight native Swift host
+(`lightfield-host`, zero mic, zero screen-recording permission, zero API keys,
+auto-exits when idle), and automatically reuses a running SkyDive desktop
+instance (`~/.local/state/skydive/control.sock`) when present.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+from typing import Any
+
+HERE = pathlib.Path(__file__).resolve()
+
+
+def _find_repo_root() -> pathlib.Path | None:
+    candidates: list[pathlib.Path] = []
+    env_repo = (os.getenv('LIGHTFIELD_REPO_DIR') or '').strip()
+    if env_repo:
+        candidates.append(pathlib.Path(env_repo).expanduser())
+    for ancestor in HERE.parents:
+        if (ancestor / 'host' / 'LightfieldHost.swift').is_file():
+            candidates.append(ancestor)
+            break
+    candidates.extend([
+        pathlib.Path.home() / 'personal' / 'Lightfield',
+        pathlib.Path.home() / 'Lightfield',
+    ])
+    for cand in candidates:
+        if (cand / 'host' / 'LightfieldHost.swift').is_file():
+            return cand
+    return None
+
+
+REPO_ROOT = _find_repo_root()
+if REPO_ROOT is not None and str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from lib.lightfield import sanitize_standalone  # noqa: E402
+from lib.preview import build_preview_payload  # noqa: E402
+
+STATE_DIR = pathlib.Path.home() / '.local' / 'state' / 'lightfield'
+OVERLAY_SOCK = STATE_DIR / 'overlay.sock'
+SKYDIVE_CONTROL_SOCK = pathlib.Path.home() / '.local' / 'state' / 'skydive' / 'control.sock'
+BIN_DIR = STATE_DIR / 'bin'
+
+HOST_SWIFT_FILES = (
+    'LightfieldHost.swift',
+    'PanelCore.swift',
+    'MarkdownRenderer.swift',
+    'OverlayCanvas.swift',
+    'NotesWindow.swift',
+    'Captions.swift',
+    'Lightfield.swift',
+)
+
+
+def _source_hash(host_dir: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    for rel in HOST_SWIFT_FILES:
+        p = host_dir / rel
+        h.update(rel.encode('utf-8'))
+        h.update(p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def ensure_host_binary(*, force_rebuild: bool = False) -> pathlib.Path:
+    env_bin = (os.getenv('LIGHTFIELD_HOST_BIN') or '').strip()
+    if env_bin and pathlib.Path(env_bin).is_file() and not force_rebuild:
+        return pathlib.Path(env_bin)
+    repo = _find_repo_root()
+    if repo is None:
+        raise RuntimeError('找不到 Lightfield 源码目录（需要 host/LightfieldHost.swift），请设置 LIGHTFIELD_REPO_DIR。')
+    host_dir = repo / 'host'
+    digest = _source_hash(host_dir)
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    binary = BIN_DIR / f'lightfield-host-{digest}'
+    if binary.is_file() and os.access(binary, os.X_OK) and not force_rebuild:
+        return binary
+
+    tmp_dir = BIN_DIR / f'.build-{os.getpid()}'
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    main_swift = tmp_dir / 'main.swift'
+    tmp_bin = tmp_dir / 'host'
+    try:
+        main_swift.write_bytes((host_dir / 'LightfieldHost.swift').read_bytes())
+        module_files = [str(host_dir / rel) for rel in HOST_SWIFT_FILES[1:]]
+        cmd = [
+            '/usr/bin/swiftc',
+            '-O',
+            '-framework', 'AppKit',
+            '-framework', 'QuartzCore',
+            '-framework', 'WebKit',
+            str(main_swift),
+            *module_files,
+            '-o', str(tmp_bin),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        if res.returncode != 0:
+            raise RuntimeError(f'编译 lightfield-host 失败：{(res.stderr or res.stdout)[:400]}')
+        os.chmod(tmp_bin, 0o755)
+        tmp_bin.replace(binary)
+        for old in BIN_DIR.glob('lightfield-host-*'):
+            if old != binary:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        return binary
+    finally:
+        for p in (main_swift, tmp_bin):
+            try:
+                if p.exists():
+                    p.unlink()
+            except OSError:
+                pass
+        try:
+            tmp_dir.rmdir()
+        except OSError:
+            pass
+
+
+def _send_unix(sock_path: pathlib.Path, payload: dict[str, Any], *, timeout: float = 4.0) -> dict[str, Any] | None:
+    if not sock_path.exists():
+        return None
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(str(sock_path))
+        s.sendall((json.dumps(payload, ensure_ascii=False) + '\n').encode('utf-8'))
+        buf = bytearray()
+        while len(buf) < 256 * 1024:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if b'\n' in chunk:
+                break
+        if not buf:
+            return {'ok': False, 'error': 'empty_reply'}
+        return json.loads(buf.decode('utf-8', 'replace').splitlines()[0])
+    except (OSError, json.JSONDecodeError):
+        return None
+    finally:
+        s.close()
+
+
+def _ensure_standalone_host(sock_path: pathlib.Path, *, idle_timeout: int = 300) -> bool:
+    if _send_unix(sock_path, {'op': 'ping'}, timeout=0.6) is not None:
+        return True
+    binary = ensure_host_binary()
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path = STATE_DIR / 'lightfield-host.log'
+    with log_path.open('ab') as log_f:
+        subprocess.Popen(
+            [str(binary), '--socket', str(sock_path), '--idle-timeout', str(idle_timeout)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_f,
+            stderr=log_f,
+            start_new_session=True,
+        )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if _send_unix(sock_path, {'op': 'ping'}, timeout=0.4) is not None:
+            return True
+        time.sleep(0.06)
+    return False
+
+
+def dispatch_ipc(
+    payload: dict[str, Any],
+    *,
+    standalone: bool = False,
+    control_sock: pathlib.Path = SKYDIVE_CONTROL_SOCK,
+    overlay_sock: pathlib.Path = OVERLAY_SOCK,
+    auto_start: bool = True,
+    idle_timeout: int = 300,
+) -> dict[str, Any]:
+    if not standalone:
+        res = _send_unix(control_sock, payload)
+        if res is not None:
+            return res
+    res = _send_unix(overlay_sock, payload)
+    if res is not None:
+        return res
+    if not auto_start:
+        return {'ok': False, 'error': 'no_running_host'}
+    if not _ensure_standalone_host(overlay_sock, idle_timeout=idle_timeout):
+        return {'ok': False, 'error': 'failed_to_start_lightfield_host'}
+    res = _send_unix(overlay_sock, payload)
+    return res if res is not None else {'ok': False, 'error': 'lightfield_host_unreachable'}
+
+
+def _read_text_input(positional: list[str], *, file_path: str = '', use_stdin: bool = False, expand_escapes: bool = True) -> str:
+    if file_path:
+        return pathlib.Path(file_path).expanduser().read_text(encoding='utf-8')
+    if use_stdin or (len(positional) == 1 and positional[0] == '-'):
+        return sys.stdin.read()
+    joined = ' '.join(positional)
+    if expand_escapes and '\\n' in joined and '\n' not in joined:
+        joined = joined.replace('\\n', '\n')
+    return joined
+
+
+def _print_result(obj: dict[str, Any]) -> int:
+    print(json.dumps(obj, ensure_ascii=False))
+    return 0 if obj.get('ok') else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog='lightfield-cli',
+        description='Render staged HTML+SVG answers, native Markdown cards, floating notes, toasts & annotations on macOS.',
+    )
+    p.add_argument('--standalone', action='store_true', help='Always use standalone lightfield-host (ignore running SkyDive)')
+    p.add_argument('--socket', default='', help='Explicit standalone Unix socket path')
+    p.add_argument('--control-socket', default='', help='Explicit live SkyDive control socket path')
+    sub = p.add_subparsers(dest='command', required=True)
+
+    sub.add_parser('status', help='Check active SkyDive / standalone Lightfield host status')
+    sub.add_parser('build', help='Pre-compile the standalone native Swift host binary')
+
+    sp_render = sub.add_parser('render', aliases=['lightfield'], help='Render a staged static HTML + inline SVG Lightfield canvas')
+    sp_render.add_argument('html', nargs='*', help='Static HTML+SVG fragment (or "-" to read stdin)')
+    sp_render.add_argument('--file', '-f', default='', help='Read HTML+SVG fragment from file')
+    sp_render.add_argument('--stdin', action='store_true', help='Read HTML+SVG fragment from stdin')
+    sp_render.add_argument('--plain', default='', help='Plain text answer (required when HTML uses {{answer}}, also shown during staging)')
+    sp_render.add_argument('--width', '-W', type=int, default=720, help='Canvas width in px (240-1080, default: 720)')
+    sp_render.add_argument('--height', '-H', type=int, default=340, help='Canvas height in px (100-650, default: 340)')
+    sp_render.add_argument('--duration', '-d', type=int, default=18, help='Auto-dismiss seconds (0 = keep until cleared)')
+    sp_render.add_argument('--preview', action='store_true', help='Show the built-in koi Lightfield artwork')
+    sp_render.add_argument('--slow', action='store_true', help='Use slow staged preview timing (0.1s outline -> 1.1s text -> 2.3s artwork)')
+    sp_render.add_argument('--dismiss', action='store_true', help='Dismiss active Lightfield canvas')
+
+    sp_prep = sub.add_parser('prepare', help='Pre-warm WebKit and show the 0.1s Lightfield outline scaffold')
+    sp_prep.add_argument('--width', '-W', type=int, default=720, help='Canvas width (240-1080)')
+    sp_prep.add_argument('--height', '-H', type=int, default=340, help='Canvas height (100-650)')
+
+    sp_card = sub.add_parser('card', help='Show a floating native Markdown callout card')
+    sp_card.add_argument('text', nargs='*', help='Markdown body text (or "-" to read stdin)')
+    sp_card.add_argument('--title', '-t', default='', help='Card header title')
+    sp_card.add_argument('--position', '-p', default='top_right',
+                         choices=['top_right', 'top_left', 'bottom_right', 'bottom_left', 'top', 'bottom', 'center', 'auto'])
+    sp_card.add_argument('--color', '-c', default='cyan', help='Accent color name or #RRGGBB')
+    sp_card.add_argument('--font-size', type=float, default=14.0)
+    sp_card.add_argument('--duration', '-d', type=int, default=18)
+    sp_card.add_argument('--sticky', action='store_true')
+    sp_card.add_argument('--append', action='store_true')
+    sp_card.add_argument('--file', '-f', default='')
+    sp_card.add_argument('--stdin', action='store_true')
+
+    sp_note = sub.add_parser('note', help='Open/update the always-on-top Markdown floating notes window')
+    sp_note.add_argument('text', nargs='*')
+    sp_note.add_argument('--action', '-a', default='', choices=['', 'open', 'replace', 'append', 'clear', 'close', 'toggle'])
+    sp_note.add_argument('--append', action='store_true')
+    sp_note.add_argument('--preview', dest='preview', action='store_true', default=None)
+    sp_note.add_argument('--edit', dest='preview', action='store_false')
+    sp_note.add_argument('--no-top', action='store_true')
+    sp_note.add_argument('--file', '-f', default='')
+    sp_note.add_argument('--stdin', action='store_true')
+
+    sp_toast = sub.add_parser('toast', help='Show a lightweight inline-Markdown floating pill notification')
+    sp_toast.add_argument('text', nargs='+')
+    sp_toast.add_argument('--duration', '-d', type=int, default=10)
+    sp_toast.add_argument('--anchor', default='top_right',
+                          choices=['top_right', 'top_left', 'bottom_right', 'bottom_left', 'center', 'bar', 'cursor'])
+    sp_toast.add_argument('--font-size', type=float, default=14.0)
+    sp_toast.add_argument('--speak', action='store_true')
+
+    sp_draw = sub.add_parser('draw', help='Draw declarative screen annotations (circle/box/arrow/spotlight/badge/callout)')
+    sp_draw.add_argument('--items', required=True)
+    sp_draw.add_argument('--duration', '-d', type=int, default=18)
+    sp_draw.add_argument('--sticky', action='store_true')
+    sp_draw.add_argument('--append', action='store_true')
+
+    sp_clear = sub.add_parser('clear', help='Clear Lightfield canvas and desktop overlays')
+    sp_clear.add_argument('--all', action='store_true', help='Also dismiss toast and close floating notes')
+    sp_clear.add_argument('--instant', action='store_true')
+
+    sub.add_parser('quit', help='Stop the standalone lightfield-host daemon')
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    control_sock = pathlib.Path(args.control_socket).expanduser() if args.control_socket else SKYDIVE_CONTROL_SOCK
+    overlay_sock = pathlib.Path(args.socket).expanduser() if args.socket else OVERLAY_SOCK
+    force_standalone = bool(args.standalone or (args.socket and not args.control_socket))
+
+    if args.command == 'build':
+        try:
+            binary = ensure_host_binary(force_rebuild=True)
+            return _print_result({'ok': True, 'binary': str(binary)})
+        except Exception as exc:
+            return _print_result({'ok': False, 'error': str(exc)})
+
+    if args.command == 'status':
+        live = None if force_standalone else _send_unix(control_sock, {'op': 'status'}, timeout=1.0)
+        standalone = _send_unix(overlay_sock, {'op': 'status'}, timeout=1.0)
+        return _print_result({
+            'ok': True,
+            'skydive_running': live is not None,
+            'standalone_running': standalone is not None,
+            'active_mode': 'skydive' if live is not None else ('standalone' if standalone is not None else 'idle'),
+            'skydive': live,
+            'standalone': standalone,
+        })
+
+    if args.command == 'prepare':
+        if not (240 <= args.width <= 1080 and 100 <= args.height <= 650):
+            return _print_result({'ok': False, 'error': '尺寸超出范围：宽 240–1080，高 100–650'})
+        return _print_result(dispatch_ipc(
+            {'op': 'lightfield_prepare', 'width': args.width, 'height': args.height},
+            standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+        ))
+
+    if args.command in ('render', 'lightfield'):
+        if args.dismiss:
+            res = dispatch_ipc(
+                {'op': 'lightfield_dismiss'},
+                standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+                auto_start=False,
+            )
+            if not res.get('ok') and res.get('error') == 'no_running_host':
+                return _print_result({'ok': True, 'op': 'lightfield_dismiss', 'note': 'already_idle'})
+            return _print_result(res)
+
+        if args.preview:
+            fields = build_preview_payload()
+            if not fields:
+                return _print_result({'ok': False, 'error': 'preview_validation_failed'})
+            duration = args.duration if args.duration != 18 else 10
+            payload = {
+                'op': 'lightfield',
+                'lightfield': fields['lightfield'],
+                'duration': duration,
+                'slow': bool(args.slow),
+            }
+            return _print_result(dispatch_ipc(
+                payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+            ))
+
+        markup = _read_text_input(args.html, file_path=args.file, use_stdin=args.stdin, expand_escapes=False).strip()
+        if not markup:
+            return _print_result({'ok': False, 'error': 'HTML 片段不能为空（或传 --preview 看试映）'})
+        fields = sanitize_standalone(markup, width=args.width, height=args.height, plain=args.plain)
+        if not fields:
+            return _print_result({
+                'ok': False,
+                'error': '图文安全校验未通过（允许静态 HTML+内联 SVG，禁止脚本/事件/外链/url()/data:，宽 240–1080 高 100–650，<= 24 KB）',
+            })
+        payload = {
+            'op': 'lightfield',
+            'lightfield': fields['lightfield'],
+            'duration': max(0, min(300, args.duration)),
+            'slow': bool(args.slow),
+        }
+        return _print_result(dispatch_ipc(
+            payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+        ))
+
+    if args.command == 'card':
+        body = _read_text_input(args.text, file_path=args.file, use_stdin=args.stdin).strip()
+        if not body:
+            return _print_result({'ok': False, 'error': '卡片正文不能为空'})
+        payload: dict[str, Any] = {
+            'op': 'card',
+            'text': body,
+            'position': args.position,
+            'color': args.color,
+            'fontSize': args.font_size,
+            'duration': args.duration,
+            'sticky': bool(args.sticky),
+            'replace': not bool(args.append),
+            'animate': True,
+        }
+        if args.title:
+            payload['title'] = args.title.strip()
+        return _print_result(dispatch_ipc(
+            payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+        ))
+
+    if args.command == 'note':
+        body = _read_text_input(args.text, file_path=args.file, use_stdin=args.stdin)
+        action = args.action
+        if not action:
+            if args.append:
+                action = 'append'
+            elif body.strip():
+                action = 'replace'
+            else:
+                action = 'open'
+        payload = {'op': 'note', 'action': action, 'keepOnTop': not bool(args.no_top)}
+        if body or action in ('replace', 'append'):
+            payload['text'] = body
+        if args.preview is not None:
+            payload['preview'] = bool(args.preview)
+        return _print_result(dispatch_ipc(
+            payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+            auto_start=(action != 'close'),
+        ))
+
+    if args.command == 'toast':
+        payload = {
+            'op': 'toast',
+            'text': ' '.join(args.text).strip(),
+            'duration': args.duration,
+            'anchor': args.anchor,
+            'fontSize': args.font_size,
+            'speak': bool(args.speak),
+        }
+        return _print_result(dispatch_ipc(
+            payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+        ))
+
+    if args.command == 'draw':
+        try:
+            items = json.loads(args.items)
+        except json.JSONDecodeError as exc:
+            return _print_result({'ok': False, 'error': f'items 不是合法 JSON：{exc}'})
+        payload = {
+            'op': 'draw',
+            'items': items,
+            'duration': args.duration,
+            'sticky': bool(args.sticky),
+            'replace': not bool(args.append),
+            'animate': True,
+        }
+        return _print_result(dispatch_ipc(
+            payload, standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+        ))
+
+    if args.command == 'clear':
+        res = dispatch_ipc(
+            {'op': 'clear', 'animated': not bool(args.instant), 'all': bool(args.all)},
+            standalone=force_standalone, control_sock=control_sock, overlay_sock=overlay_sock,
+            auto_start=False,
+        )
+        if not res.get('ok') and res.get('error') == 'no_running_host':
+            return _print_result({'ok': True, 'op': 'clear', 'note': 'already_idle'})
+        return _print_result(res)
+
+    if args.command == 'quit':
+        res = _send_unix(overlay_sock, {'op': 'quit'}, timeout=2.0)
+        if res is None:
+            return _print_result({'ok': True, 'op': 'quit', 'note': 'already_stopped'})
+        return _print_result(res)
+
+    return _print_result({'ok': False, 'error': f'unknown_command:{args.command}'})
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,33 +1,66 @@
 # Lightfield · 桌面上的回答
 
-这是 macOS 的本地展示层。双击 [Lightfield.app](build/Lightfield.app) 或运行 `./show` 看三个示例。拖动太阳、调整示例片长，或切到一句开场白。拖动下方点阵或按住 Option 拖动可挪位置，右上角 ×、底部收起或面板获得焦点时按 Esc 退出。新展示就绪后会请求关闭本应用上一个回答。
+> 脱离对话框的 macOS 原生桌面呈现层与通用 Agent Skill：为每次回答现场渲染 **静态 HTML + 内联 SVG 画布**、**原生 Markdown 备注卡**、**置顶 Markdown 便签**、**轻量气泡** 与 **屏幕标注**。
 
-要在个人 Codex 里使用，可把本项目的「桌面问答」子目录选为新对话工作区。这个子目录有独立的回答偏好，取决于当前客户端是否加载目录指引并允许打开图形应用。它不会拦截其他对话，也不连接 SkyDive、麦克风、剪贴板或外部模型。
+- **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**零麦克风权限、零录屏权限、零 API Key**，空闲 5 分钟自动退出。
+- **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；正文溢出或为空时自动回退纯文本。
+- **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
+- **无缝接入 SkyDive**：当 [SkyDive](https://github.com/younfor/skydive) 运行时，`lightfield-cli` 自动通过 `~/.local/state/skydive/control.sock` 复用其防截屏浮层进程；未运行 SkyDive 时自动拉起独立 `lightfield-host`。
 
-## 每次单独设计
+## 快速安装（CLI + Universal Agent Skill）
 
-桌面问答使用 `./show --canvas 宽度 高度`。从标准输入接收本次专门编写的 HTML，透明画布没有预置背景、排版区域或底栏。按题目决定构图和尺寸，默认静态展示。只有需要操作时才加入交互。宽度 180–2400，高度 100–1600，不传尺寸为 1140 × 680，超出屏幕自动等比缩小。鼠标移入时右上角出现关闭按钮，按住 Option 拖动可移动。透明区域也属于窗口，按内容选取紧凑尺寸。
+```bash
+git clone https://github.com/younfor/lightfield.git
+cd lightfield
+./install.sh
+```
 
-## 接收回答
+安装后自动配置：
+- `~/.local/bin/lightfield-cli`
+- `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
-在项目根目录运行，输入为 UTF-8，最多 4 MiB。show 在面板可见后返回。只通过标准输入传递展示内容。不得输入秘密或其他不适合出现在当前桌面上的信息。
+## 常用用法
 
-```sh
+### 1. 慢速试映（轮廓 → 正文 → 水纹与锦鲤）
+```bash
+lightfield-cli render --preview --slow
+```
+
+### 2. 现场设计静态 HTML + 内联 SVG 直接上屏
+```bash
+cat <<'HTML' | lightfield-cli render --width 720 --height 300 --duration 18 --plain "回答直接在桌面成形" --stdin
+<div style='height:300px;padding:36px 44px;border-radius:28px;color:#f9f4de;background:radial-gradient(ellipse at 90% 0%,#147779,#0d3f4e 50%,#0c2636 90%);overflow:hidden'>
+  <div style='color:#9fe2d2;letter-spacing:3px;font-size:13px'>LIGHTFIELD</div>
+  <div style='font:600 34px/1.35 PingFang SC;margin-top:18px'>{{answer}}</div>
+  <svg width='620' height='90' viewBox='0 0 620 90' style='margin-top:16px'>
+    <path d='M0 55 Q155 10 310 55 T620 45' fill='none' stroke='#89ead3' stroke-width='2.5'/>
+    <circle cx='310' cy='55' r='8' fill='#ffc479'/>
+  </svg>
+</div>
+HTML
+```
+
+### 3. 原生 Markdown 备注卡 / 置顶便签 / 气泡 / 标注
+```bash
+lightfield-cli card --title "排查结论" "### 根因\n- **状态**：\`200 OK\`\n- **下一步**：直接合入"
+lightfield-cli note --preview "# 待办清单\n- [x] 独立仓库发布\n- [ ] 接入更多 Agent"
+lightfield-cli toast "构建完成：**0** 个错误"
+lightfield-cli clear --all
+lightfield-cli status
+```
+
+## 交互式本地应用原型（`./show`）
+
+仓库同时保留可交互版 macOS 本地原型（支持 Option 拖动、太阳阴影/时间线示例与 `桌面问答/` 工作区）：
+
+```bash
+./build.sh
+./show
 printf '%s' '把提问放在开头，让观众先猜。' | ./show --text
-echo '{"kind":"text","label":"脚本","title":"换一种开场","body":"先放结果，再讲过程。"}' | ./show --json
-echo '{"kind":"bars","title":"片长对比","unit":"分钟","items":[{"label":"原片","value":12},{"label":"精剪","value":8}]}' | ./show --json
-echo '<h1 style="font:56px Songti SC;color:#ffd59c">先给一个动作</h1><details><summary>怎么拍？</summary>手指停在快门上。</details>' | ./show --html
 ```
 
-文本会自动选择紧凑或长文排版。条形图接受至多 50 个非负数，按最大值归一化。HTML 片段放在 872 × 430 的透明沙盒里，支持内联样式、内联 SVG、data 图片和 details。外部资源、脚本、弹窗和跳转受限。动态模拟由内置页面实现，示例时间线不读取或修改任何真实视频。演示树影假设地面水平、树直立、光线平行，影长等于树高除以太阳高度角的正切值。
+## 测试
 
-## 构建和自测
-
-使用本机 Swift、WebKit、Python 3 和 macOS 图形会话，运行 `./build.sh`。应用本地临时签名，无登录项、常驻服务或快捷键注册。
-
-```sh
-cd build
-./Lightfield.app/Contents/MacOS/Lightfield --test
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
-
-自测检查投影、时间分配、长短文、转义与图表比例，并在当前目录输出七张内置示例的 WebKit 快照。它只渲染应用自身内容。
