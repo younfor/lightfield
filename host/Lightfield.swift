@@ -148,6 +148,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     override init() {
         super.init()
         window.ignoresMouseEvents = false
+        // A nonactivating panel still needs key focus for the first WebKit drag.
+        window.becomesKeyOnlyIfNeeded = false
         window.hasShadow = false
         window.sharingType = .readOnly
         window.level = .floating
@@ -392,7 +394,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
         } else {
-            barTitle.stringValue = "Lightfield · 拖动移位"
+            barTitle.stringValue = topBar.bounds.width >= 440
+                ? "Lightfield · 拖动顶栏 · 选字后 ⌘C 复制" : "Lightfield"
         }
     }
 
@@ -770,7 +773,18 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let doc = """
         <!doctype html><html lang="zh"><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
-        <style>*{box-sizing:border-box}body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;-webkit-user-select:text;user-select:text;cursor:text}svg{pointer-events:none;-webkit-user-select:none;user-select:none}::selection{background:rgba(142,229,212,0.38);color:#fff}</style>
+        <style>
+        *{box-sizing:border-box}
+        body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;cursor:text}
+        body,body *{-webkit-user-select:text!important;user-select:text!important}
+        svg,svg *{pointer-events:none}
+        svg text,svg tspan{pointer-events:visiblePainted!important;cursor:text}
+        [data-lf-select],[data-lf-select] *{-webkit-user-select:all!important;user-select:all!important;cursor:pointer}
+        summary,summary *{cursor:pointer}
+        summary:hover,summary:focus-visible,[data-lf-select]:hover{outline:2px solid #50bda9;outline-offset:-2px;border-radius:5px}
+        body:has(details[open]){overflow-y:auto}
+        ::selection{background:#1263b9;color:white;fill:white}
+        </style>
         <body>\(html)</body></html>
         """
         page.loadHTMLString(doc, baseURL: nil)

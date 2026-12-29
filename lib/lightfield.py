@@ -13,6 +13,7 @@ import time
 PROMPT = """
 只在最终直接回答问题时，在原 JSON 顶层增加 "canvas":{"width":720,"height":320,"html":"..."}，先写 answer 和原决策，再按宽、高、html 的顺序写 canvas。
 每次根据问题重新设计静态 HTML 片段，宽 240–1080 高 100–650 自选。用内联 style、中文排版及按题绘制的内联 SVG，控制在 450 tokens 内。透明桌面上要有可读的衬底，排版留白，文字不要溢出。
+需要交互时可用原生 details 和 summary 折叠次要信息，短代码可加 data-lf-select 供单击全选。正文使用 HTML，SVG 限于图表。
 必须在可见正文中单独放一次 {{answer}}，系统会替换为 answer 原文。HTML 属性用单引号。不要脚本、链接、图片、表单、外部资源、假冒系统界面或重复敏感信息。定位、操作、审批、失败、用户只要文字时省略 canvas。
 """
 
@@ -52,7 +53,7 @@ class _Fragment(HTMLParser):
         (
             'div span main section article aside header footer figure figcaption p br hr '
             'strong b small em i h1 h2 h3 h4 ol ul li dl dt dd table thead tbody tr th td '
-            'pre code blockquote sup sub svg g path line polyline polygon rect circle ellipse '
+            'pre code blockquote sup sub details summary svg g path line polyline polygon rect circle ellipse '
             'text tspan defs lineargradient radialgradient stop title desc'
         ).split()
     )

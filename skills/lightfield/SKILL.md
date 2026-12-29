@@ -1,6 +1,6 @@
 ---
 name: lightfield
-description: 在 macOS 桌面上脱离对话框直接渲染回答：支持 Lightfield 渐进式 HTML + 内联 SVG 画布（轮廓 → 正文 → 排版与矢量图形，零 JS 安全沙盒）、原生 Markdown 桌面备注卡、置顶 Markdown 便签浮窗、轻量气泡通知与屏幕标注。完全独立可用（零麦克风/零录屏权限/零 API Key），当 SkyDive 运行时自动复用其防截屏浮层进程。用户说“用 Lightfield 渲染”、“在桌面画一个图/卡片展示”、“贴一张桌面备注卡”、“挂到桌面便签”或 Agent 想在桌面直观呈现定制排版/图表/摘要时使用。
+description: 在 macOS 桌面上脱离对话框直接渲染回答：支持 Lightfield 渐进式 HTML + 内联 SVG 画布（轮廓 → 正文 → 排版与矢量图形，零 JS 安全沙盒）、原生 Markdown 桌面备注卡、置顶 Markdown 便签浮窗、轻量气泡通知与屏幕标注。完全独立可用（零麦克风/零录屏权限/零 API Key），支持交互画布的 SkyDive 在线时可复用其浮层。用户说“用 Lightfield 渲染”、“在桌面画一个图/卡片展示”、“贴一张桌面备注卡”、“挂到桌面便签”或 Agent 想在桌面直观呈现定制排版/图表/摘要时使用。
 no_vision: true
 priority: 92
 triggers:
@@ -16,9 +16,9 @@ triggers:
 # Lightfield Desktop Rendering Skill（独立可用 · HTML+SVG + Markdown 原生桌面层）
 
 让任意 Agent（Claude Code / Codex / Antigravity / SuperA / SkyDive / Shell 脚本）通过 `lightfield-cli` 直接在 macOS 桌面上呈现定制界面：
-- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、溢出自动拒绝并回退纯文本），支持**鼠标选字 + `⌘C` 复制**、右上角原生**「复制」「关闭 (`×`)」**按钮、`Esc` 关闭、`Option+拖动` 移动，不抢前台焦点、自带渲染耗时条。
+- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、溢出自动拒绝并回退纯文本），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点、自带渲染耗时条。
 - **原生 Markdown 备注卡（`card`）**、**置顶 Markdown 便签（`note`）**、**轻量气泡（`toast`）**、**屏幕标注（`draw`）**。
-- **独立与接入双模式**：无需启动 SkyDive 即可独立拉起轻量原生 `lightfield-host`（空闲 5 分钟自动退出）；当 SkyDive 正在运行时，自动优先通过 `~/.local/state/skydive/control.sock` 复用 SkyDive 的防截屏进程。
+- **独立与接入双模式**：无需启动 SkyDive 即可独立拉起轻量原生 `lightfield-host`（空闲 5 分钟自动退出）；支持交互画布的 SkyDive 在线时，优先通过 `~/.local/state/skydive/control.sock` 复用 SkyDive。旧版 SkyDive 在线时，定制画布自动使用独立宿主，划词追问仍转给 SkyDive。
 
 ## 常用命令
 
@@ -42,6 +42,8 @@ cat <<'HTML' | lightfield-cli render --width 760 --height 320 --duration 20 --pl
 </div>
 HTML
 ```
+交互建议：用 HTML 排正文，SVG 仅绘图。正文和 SVG 的 text、tspan 可直接拖选。用 `<details><summary>点击展开</summary>补充内容</details>` 添加可展开区域，外层不要设置裁切内容的固定高度。短命令用 `<code data-lf-select>命令</code>` 单击全选，再按 ⌘C 复制。不要用静态方块模拟按钮。顶栏负责移动窗口。无需添加网页脚本。
+
 约束：宽 `240–1080`、高 `100–650`、UTF-8 `<= 24 KB`、仅静态 HTML + 内联 `style` + 内联 `<svg>`（禁止 `<script>`、`on*`、`src`/`href`、`url()`/`data:`）。
 
 ### 2. 原生 Markdown 备注卡 / 置顶便签 / 气泡 / 清屏
