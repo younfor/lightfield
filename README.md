@@ -19,7 +19,7 @@ cd lightfield
 - `~/.local/bin/lightfield-cli`
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
-独立宿主的定时画布和 Markdown 卡片在右下方显示「N 秒后关闭」，最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
+画布底栏沿用正文底色，左侧显示渲染耗时，右侧显示「N 秒后关闭」。窄卡片可悬停查看完整耗时。追问时底栏切换为输入框，发送后原位显示状态。Markdown 卡片保留独立倒计时。最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
 
 ## 不启动 SkyDive 也能追问
 
