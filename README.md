@@ -5,7 +5,7 @@
 - **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**零麦克风权限、零录屏权限、零 API Key**，空闲 5 分钟自动退出。
 - **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；正文溢出或为空时自动回退纯文本。
 - **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
-- **无缝接入 SkyDive**：当 [SkyDive](https://github.com/younfor/skydive) 运行时，`lightfield-cli` 自动通过 `~/.local/state/skydive/control.sock` 复用其防截屏浮层进程；未运行 SkyDive 时自动拉起独立 `lightfield-host`。
+- **无缝接入 SkyDive**：支持交互画布的 [SkyDive](https://github.com/younfor/skydive) 在线时复用其浮层。旧版在线时，默认由独立宿主呈现画布，追问仍转发且不另外落盘。使用 `lightfield-cli status` 的 `canvas_mode` 查看画布路由。
 
 ## 快速安装（CLI + Universal Agent Skill）
 
@@ -20,6 +20,16 @@ cd lightfield
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
 独立宿主的定时画布和 Markdown 卡片在右下方显示「N 秒后关闭」，最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
+
+### 文字选择和交互
+
+拖顶栏移动，直接拖选 HTML 正文或 SVG 文字。⌘C 复制选区，⌘K 引用追问。原生折叠和单击全选无需页面脚本。
+
+```html
+<details><summary>展开运行命令</summary><code data-lf-select>swift --version</code></details>
+```
+
+展开后超高的正文可滚动。自定义容器需要允许内容自然增高。带 `data-lf-select` 的元素单击整块选中，复制仍需 ⌘C。
 
 ## 常用用法
 

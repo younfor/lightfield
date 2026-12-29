@@ -23,6 +23,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     lazy var captions = Captions(anchor: anchor)
     private var serverFD: Int32 = -1
     private var acceptQueue = DispatchQueue(label: "com.lightfield.host.accept", qos: .userInteractive)
+    private var forwardReplyOnly = false
     private var lastActivityAt: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var idleTimer: Timer?
     private var theme = PanelTheme()
@@ -63,20 +64,23 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             "quote": quote,
             "cardText": String(cardText.prefix(2000)),
         ]
-        let logDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/state/lightfield")
-        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-        let logFile = logDir.appendingPathComponent("replies.jsonl")
-        if var line = try? JSONSerialization.data(withJSONObject: entry) {
-            line.append(UInt8(ascii: "\n"))
-            if FileManager.default.fileExists(atPath: logFile.path),
-               let fh = try? FileHandle(forWritingTo: logFile) {
-                fh.seekToEndOfFile()
-                fh.write(line)
-                try? fh.close()
-            } else {
-                try? line.write(to: logFile)
-                Darwin.chmod(logFile.path, 0o600)
+        // A legacy SkyDive canvas never persisted the user’s selected text here.
+        if !forwardReplyOnly {
+            let logDir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/state/lightfield")
+            try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+            let logFile = logDir.appendingPathComponent("replies.jsonl")
+            if var line = try? JSONSerialization.data(withJSONObject: entry) {
+                line.append(UInt8(ascii: "\n"))
+                if FileManager.default.fileExists(atPath: logFile.path),
+                   let fh = try? FileHandle(forWritingTo: logFile) {
+                    fh.seekToEndOfFile()
+                    fh.write(line)
+                    try? fh.close()
+                } else {
+                    try? line.write(to: logFile)
+                    Darwin.chmod(logFile.path, 0o600)
+                }
             }
         }
         // Forward to live SkyDive control.sock if running so voice/agent answers directly.
@@ -86,6 +90,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         payload["op"] = "lightfield_reply"
         if forwardUnixSocket(path: skySock, payload: payload) {
             captions.show(mode == "sideask" ? "已发送划词追问给 SkyDive…" : "已发送追问给 SkyDive…", save: false)
+        } else if forwardReplyOnly {
+            captions.show("SkyDive 未连接，追问未发送。", save: false)
         } else {
             captions.show("已记录评论（可用 lightfield-cli replies 查看）", save: false)
         }
@@ -285,6 +291,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             return (["ok": true, "op": "lightfield_prepare", "width": w, "height": h, "mode": "standalone"], false)
 
         case "lightfield":
+            forwardReplyOnly = obj["forwardReplyOnly"] as? Bool ?? false
             let duration = max(0, min(300, (obj["duration"] as? NSNumber)?.intValue ?? 18))
             let slow = (obj["slow"] as? Bool) ?? false
             var data: [String: Any] = [

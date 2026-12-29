@@ -11,7 +11,7 @@ Renders:
 Works completely standalone via the cached lightweight native Swift host
 (`lightfield-host`, zero mic, zero screen-recording permission, zero API keys,
 auto-exits when idle), and automatically reuses a running SkyDive desktop
-instance (`~/.local/state/skydive/control.sock`) when present.
+instance (`~/.local/state/skydive/control.sock`) when compatible.
 """
 from __future__ import annotations
 
@@ -192,6 +192,24 @@ def dispatch_ipc(
     auto_start: bool = True,
     idle_timeout: int = 300,
 ) -> dict[str, Any]:
+    # An old SkyDive can accept the canvas while disabling selection on SVG
+    # and rejecting disclosure markup. Keep prepare/render/dismiss together.
+    if not standalone and control_sock == SKYDIVE_CONTROL_SOCK and payload['op'] in (
+        'lightfield_prepare', 'lightfield', 'lightfield_dismiss', 'clear',
+    ):
+        live = _send_unix(control_sock, {'op': 'status'}, timeout=0.5)
+        if live and not live.get('lightfieldInteractive'):
+            if payload['op'] in ('clear', 'lightfield_dismiss'):
+                overlay = _send_unix(overlay_sock, {'op': 'status'}) or {}
+                if overlay.get('lightfieldActive') or overlay.get('lightfieldPreparing'):
+                    dismissed = _send_unix(overlay_sock, {'op': 'lightfield_dismiss'})
+                    if payload['op'] == 'lightfield_dismiss' and dismissed:
+                        return dismissed
+            else:
+                standalone = True
+                payload = dict(payload, forwardReplyOnly=True)
+        elif live is None:
+            standalone = True
     if not standalone:
         res = _send_unix(control_sock, payload)
         if res is not None:
@@ -322,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
             'ok': True,
             'skydive_running': live is not None,
             'standalone_running': standalone is not None,
+            'canvas_mode': 'skydive' if live and (args.control_socket or live.get('lightfieldInteractive')) else 'standalone',
             'active_mode': 'skydive' if live is not None else ('standalone' if standalone is not None else 'idle'),
             'skydive': live,
             'standalone': standalone,
