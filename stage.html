@@ -1,0 +1,363 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-lightfield'; frame-src about:; form-action 'none'; base-uri 'none'; connect-src 'none'">
+<style>
+*{box-sizing:border-box}html,body{margin:0;overflow:hidden;background:transparent;color:#fff9e9;font:17px 'PingFang SC',sans-serif;user-select:none}
+#stage{width:1140px;height:680px;position:relative;transform-origin:0 0;isolation:isolate;--accent:#ffd59c;--wash:#102032}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+article{position:absolute;inset:0;animation:enter .48s ease-out both}
+@keyframes enter{from{opacity:0;transform:translateY(9px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.test *{animation:none!important;transition:none!important}
+h1,p{margin:0}h1{font:600 56px/1.25 'Songti SC',serif;letter-spacing:.01em}
+small,.mono,button,output{font:13px 'SF Mono',Menlo,monospace;letter-spacing:.035em}
+button{color:inherit;background:none;cursor:pointer;border:none;padding:9px;transition:.2s}
+button:hover,button:focus-visible{color:var(--accent);text-shadow:0 0 12px var(--accent)}
+button:focus-visible, [tabindex]:focus-visible{outline:1px solid var(--accent);outline-offset:3px}
+#close{position:absolute;top:91px;right:153px;font:26px/24px 'Helvetica Neue';opacity:.75;text-shadow:0 1px 4px #142533}
+#close:hover{opacity:1}
+footer{position:absolute;left:50%;top:563px;display:flex;gap:15px;align-items:center;transform:translateX(-50%);white-space:nowrap;color:#fffdf6cc;text-shadow:0 1px 5px #0a1726}
+footer button{font:14px 'PingFang SC';border-bottom:1px solid transparent;letter-spacing:2px}
+footer .on{border-color:var(--accent);color:var(--accent)}
+#drag{font:16px/20px Menlo;letter-spacing:3px;padding:10px;cursor:grab;opacity:.7}
+.label{font:13px Menlo,'PingFang SC';color:var(--accent);letter-spacing:2px;display:flex;align-items:center;gap:12px;margin-bottom:21px}
+.label:before{content:'';width:28px;height:1px;background:currentColor}
+#intro{position:absolute;top:147px;left:146px;text-shadow:0 2px 15px #18263b70}
+#intro p{margin-top:18px;color:#fff7de;line-height:1.7;font-size:17px}
+#sun{position:absolute;width:88px;height:88px;transform:translate(-50%,-50%);border-radius:50%;cursor:ns-resize;touch-action:none}
+#hint{position:absolute;transform:translate(-50%,0);font-size:14px;white-space:nowrap;pointer-events:none;letter-spacing:1px;text-shadow:0 1px 4px #381802,0 1px 9px #381802}
+#readout{position:absolute;left:146px;top:446px;display:flex;gap:36px;align-items:center;text-shadow:0 1px 10px #0a1423}
+#readout b{display:block;font:42px/1.15 'Baskerville';font-variant-numeric:tabular-nums}
+#readout i{font:18px 'Songti SC'}
+#readout small{display:block;margin-top:3px;color:#dfdfd7;letter-spacing:2px}
+#readout .gold{color:var(--accent)}
+#clip{position:absolute;left:154px;top:128px;width:832px}
+#clip h1{font-size:49px}
+#clip p{font-size:18px;margin-top:13px;color:#c8d9dc}
+#timeline{height:155px;display:flex;margin-top:34px;position:relative}
+.track{padding:0 3px;position:relative;overflow:hidden;min-width:48px;text-align:left;transition:flex .38s ease}
+.track strong{font:16px 'PingFang SC';display:block;white-space:nowrap}
+.track svg{display:block;width:100%;height:84px;margin:8px 0}
+.track small{font:13px Menlo}
+#trim{display:flex;align-items:center;gap:14px;margin-top:22px;font-size:14px}
+#trim input{accent-color:var(--accent);width:218px}
+#trim output{font-size:16px;color:var(--accent)}
+#trim button{font-size:14px;color:#cbd4db}
+#trim button:hover{color:#fff}
+#clock{margin-left:auto;font:40px Baskerville}
+#clock s{font:22px Baskerville;color:#a2adbc;margin-right:15px}
+.paper{position:absolute;left:159px;right:159px;top:125px;bottom:135px;display:flex;flex-direction:column;justify-content:center;user-select:text}
+.scroll{overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.75;padding-right:10px}
+.paper h1{font-size:46px;margin:0 0 20px}
+.paper p{color:#f7f4ec;line-height:1.85;font-size:21px}
+.row{display:grid;grid-template-columns:160px 1fr 136px;gap:20px;align-items:center;margin:14px 0;font-size:18px}
+.row span{height:7px;background:#ffffff1c}
+.row em{display:block;height:100%;background:var(--accent);box-shadow:0 0 16px #faba7e55}
+.row b{font:23px Baskerville}
+iframe{position:absolute;inset:115px 134px 135px;width:872px;height:430px;border:none}
+#stage.compact canvas{transform:scale(.89,.58)}
+.compact .paper{left:212px;right:208px;top:217px;bottom:212px}
+.compact .label{margin-bottom:14px}
+.compact .paper h1{font-size:40px;margin-bottom:13px}
+.compact .paper p{font-size:19px;line-height:1.6}
+.compact footer{top:439px}
+.compact #close{top:200px;right:202px}
+.compact .paper h1:last-child{margin:0}
+</style>
+<main id="stage">
+<canvas width="2280" height="1360"></canvas>
+<section></section>
+<footer><span id="drag" title="按住 Option 拖动画面">⠿</span><nav></nav><button id="esc" title="关闭">Esc 收起</button></footer>
+<button aria-label="关闭" id="close">×</button>
+</main>
+<script nonce="lightfield">
+const $=s=>document.querySelector(s), stage=$('#stage'), section=$('section'), canvas=$('canvas'), g=canvas.getContext('2d')
+const resize=()=>stage.style.transform='scale('+Math.min(innerWidth/1140,innerHeight/680)+')'
+resize();addEventListener('resize',resize)
+g.scale(2,2)
+const PI=Math.PI,rad=PI/180,clamp=(x,l,h)=>Math.max(l,Math.min(h,x))
+let seed=17
+function rand(){return (seed=seed*16807%2147483647)/2147483647}
+function path(points,color,width=1,dash=[]){
+  g.beginPath();for(let [x,y] of points)g.lineTo(x,y)
+  g.setLineDash(dash);g.strokeStyle=color;g.lineWidth=width;g.stroke();g.setLineDash([])
+}
+function disk(x,y,r,c){
+  g.beginPath();g.arc(x,y,r,0,2*PI);g.fillStyle=c;g.fill()
+}
+function grad(a,stops){stops.forEach(([x,c])=>a.addColorStop(x,c));return a}
+function glow(x,y,r,stops){
+  disk(x,y,r,grad(g.createRadialGradient(x,y,0,x,y,r),stops))
+}
+// A feathered contour leaves the desktop visible around the scene.
+const mask=document.createElement('canvas');mask.width=1140;mask.height=680
+const mg=mask.getContext('2d'),pixels=mg.createImageData(1140,680)
+for(let y=0;y<680;y++)for(let x=0;x<1140;x++){
+ const r=Math.cbrt(Math.abs((x-570)/564)**3+Math.abs((y-340)/336)**3)
+ const fade=clamp((0.986-r+.011*Math.sin(y/44+x/71)+.009*Math.sin(y/25-x/37))/.235,0,1)
+ pixels.data[(y*1140+x)*4+3]=255*fade*fade*(3-2*fade)
+}
+mg.putImageData(pixels,0,0)
+function feather(){g.globalCompositeOperation='destination-in';g.drawImage(mask,0,0);g.globalCompositeOperation='source-over'}
+function fir(x,y,h,ink){
+  g.save();g.translate(x,y);g.scale(h/100,h/100)
+  g.fillStyle=ink;g.fillRect(-1,-97,2,97)
+  for(let j=0;j<48;j++){
+    let yy=-99+j*1.64, span=(1+j*.44)*(.39+.61*rand())
+    for(let sign of [-1,1]){
+      let dx=sign*span*(.65+rand()*.55)
+      g.beginPath();g.moveTo(0,yy);g.lineTo(dx,yy+span*.62)
+      for(let i=10;i>=0;i--)g.lineTo(dx*i/10,yy+span*(i*.055+rand()*.34)+1)
+      g.fill()
+    }
+  }
+  g.restore()
+}
+let elevation=27, dragging=false, changed=false
+function landscape(){
+  const a=elevation*rad, x=677,y=438,h=108,tip=y-h,L=h/Math.tan(a)
+  const sx=x+257*Math.cos(a),sy=tip-257*Math.sin(a)
+  const day=(elevation-12)/48
+  g.clearRect(0,0,1140,680);seed=45
+  g.fillStyle=grad(g.createLinearGradient(0,36,0,490),[
+    [0,'#0c1830'],[.35,'#354766'],[.56,'#996270'],[.76,'#f9a060'],[1,'#f4bb81']])
+  g.fillRect(0,0,1140,680)
+  g.fillStyle='rgba(65,148,193,'+day*.64+')';g.fillRect(0,0,1140,470)
+  for(let i=0;i<285;i++)disk(1100*rand(),rand()*289,rand()*.96,'#fff5d477')
+  glow(sx,sy,379,[[0,'#fff4ae'],[.17,'#ffa764ce'],[.62,'#ff9e6433'],[1,'#ee704000']])
+  for(let i=0;i<116;i++){
+    const xx=1000*rand(),yy=182+rand()*173
+    path([[xx,yy],[xx+20+rand()*212,yy-1]],'#ffd5881b',rand()*2)
+  }
+  for(let n=0;n<4;n++){
+    let yy=0;g.beginPath();g.moveTo(0,460)
+    for(let i=0;i<=1140;i+=2){
+      yy=yy*.93+rand()*5-2.5
+      let d=293+n*30+Math.sin(i/102+n*5)*26+Math.sin(i/37+n*31)*9+yy
+      d+=47*Math.exp(-Math.pow((i-828)/108,2))
+      g.lineTo(i,d)
+    }
+    g.lineTo(1140,460);g.fillStyle=['#8c566383','#704d61aa','#48415aca','#272e47'][n];g.fill()
+  }
+  g.fillStyle=grad(g.createLinearGradient(0,395,0,489),[[0,'#eaa477'],[.7,'#46435c'],[1,'#212639']])
+  g.fillRect(0,395,1140,97)
+  for(let i=0;i<1500;i++){
+    const xx=rand()*1140,yy=396+rand()*87
+    g.fillStyle=Math.abs(xx-sx)<rand()*108?'#ffe7a991':'#13264349'
+    g.fillRect(xx,yy,rand()*23,.35+rand())
+  }
+  for(let i=0;i<340;i++){
+    let xx=rand()*1210
+    if(xx<549||xx>1008)fir(xx,434,10+rand()*72,'#202c40')
+  }
+  // The tree base and cast shadow share a level plane.
+  g.beginPath();g.moveTo(0,410);g.lineTo(320,433);g.lineTo(710,437)
+  g.bezierCurveTo(810,438,816,472,1140,486);g.lineTo(1140,680);g.lineTo(0,680)
+  g.fillStyle=grad(g.createLinearGradient(0,432,0,619),[[0,'#af7156'],[.054,'#463b41'],[.33,'#142437'],[1,'#09162a']]);g.fill()
+  for(let i=0;i<370;i++){
+    let xx=380+rand()*412,yy=437+rand()*13
+    path([[xx,yy],[xx+rand()*3,yy-rand()*6]],'#171f30aa',.7)
+  }
+  seed=519;fir(x,y,h,'#0d1b26')
+  g.save();g.translate(x,y);g.transform(0,.32,L/h,0,0,0)
+  seed=519;fir(0,0,h,'#0b1727');g.restore()
+  g.fillStyle=grad(g.createLinearGradient(175,0,678,0),[[0,'#0a1a30ef'],[.53,'#142237bf'],[1,'#14223700']]);g.fillRect(0,0,1140,680)
+  g.beginPath();g.arc(x,tip,257,-60*rad,-12*rad);g.strokeStyle='#fff3c686';g.lineWidth=1;g.stroke()
+  for(let i=12;i<=60;i+=3){
+    const c=Math.cos(i*rad),s=Math.sin(i*rad),r=257+(i%15?4:12)
+    path([[x+257*c,tip-257*s],[x+r*c,tip-r*s]],'#fff4ceac')
+  }
+  path([[sx,sy],[x,tip],[x-L,y]],'#ffe5abbd',1.2,[5,5])
+  path([[x+32,y],[x+32,tip]],'#fff8dfa1',1,[3,3])
+  for(const yy of [y,tip])path([[x+27,yy],[x+37,yy]],'#ffeed5')
+  g.font='15px Menlo';g.fillStyle='#fff9e4';g.fillText('3 m',x+42,y-48)
+  path([[x-L,y+19],[x,y+19]],'#ffe8bbbd')
+  for(const xx of [x-L,x])disk(xx,y+19,2.55,'#ffe1a8')
+  g.textAlign='center';g.fillStyle='#ffe5ac';g.fillText((3/Math.tan(a)).toFixed(2)+' m',x-L/2,y+42);g.textAlign='start'
+  glow(sx,sy,85,[[0,'#fffde2'],[.45,'#ffe08585'],[1,'#ffaa4400']])
+  disk(sx,sy,26,'#fff9ce')
+  g.beginPath();g.arc(sx,sy,34,0,PI*2);g.strokeStyle='#fff2c7b5';g.lineWidth=1;g.stroke()
+  feather()
+  const sun=$('#sun')
+  sun.style.left=sx+'px';sun.style.top=sy+'px'
+  sun.setAttribute('aria-valuenow',elevation)
+  $('#hint').style.left=(sx-6)+'px';$('#hint').style.top=(sy+49)+'px'
+  $('#hint').textContent=changed?elevation+'°':'↕ 拖动太阳'
+  $('#angle').textContent=elevation+'°'
+  $('#length').textContent=(3/Math.tan(a)).toFixed(2)
+}
+
+function shadow(){
+  section.innerHTML=`<article><div id="intro"><div class="label">光与影　/　平地上的树</div>
+  <h1>太阳越低，<br>树影越长。</h1><p>太阳高度角降到 45° 以下，<br>影子就比树本身还长。</p></div>
+  <div id="readout"><div><b id="angle"></b><small>太阳高度角</small></div><div class="gold"><b><span id="length"></span> <i>米</i></b><small>树影长度</small></div></div>
+  <div id="sun" tabindex="0" role="slider" aria-label="太阳高度角" aria-valuemin="12" aria-valuemax="60"></div><span id="hint"></span></article>`
+  landscape()
+  const s=$('#sun')
+  function move(e){
+    if(!dragging)return
+    const box=stage.getBoundingClientRect(), k=box.width/1140
+    elevation=clamp(Math.round(Math.atan2(330-(e.clientY-box.y)/k,Math.max(1,(e.clientX-box.x)/k-677))/rad),12,60)
+    changed=true;landscape()
+  }
+  s.onpointerdown=e=>{dragging=true;s.setPointerCapture(e.pointerId);move(e)}
+  s.onpointermove=move
+  s.onlostpointercapture=()=>dragging=false
+  s.onkeydown=e=>{
+    if(!['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key))return
+    e.preventDefault();e.stopPropagation();changed=true
+    elevation=clamp(elevation+(['ArrowUp','ArrowRight'].includes(e.key)?1:-1),12,60);landscape()
+  }
+}
+function haze(rgb){
+  seed=9
+  g.clearRect(0,0,1140,680)
+  g.fillStyle='#0e1d2a';g.fillRect(0,0,1140,680)
+  glow(875,122,523,[[0,rgb+'78'],[1,rgb+'00']])
+  glow(203,577,490,[[0,'#72517055'],[1,'#26275300']])
+  for(let i=0;i<650;i++)disk(rand()*1140,rand()*680,rand()*.84,'#fffde13b')
+  for(let i=0;i<21;i++){
+    g.beginPath();g.ellipse(1030,194,220+i*6,108+i*6,-.44,0,PI*2)
+    g.strokeStyle=rgb+'32';g.lineWidth=.8;g.stroke()
+  }
+  feather()
+}
+const time=seconds=>String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')
+let target=8
+function edit(){
+  haze('#39b9ac')
+  section.innerHTML=`<article id="clip"><div class="label">剪辑预演　/　示例时间线</div>
+  <h1>保留实测，先剪解释。</h1><p id="plan"></p><div id="timeline"></div>
+  <div id="trim"><label for="minutes">目标时长</label><input type="range" id="minutes" min="6" max="12" step=".5" value="`+target+`"><output></output>
+  <button id="undo">还原</button><div id="clock"><s>12:00</s><span></span></div></div></article>`
+  const tracks=[['开场',60,20,'#f3bc90'],['背景',180,40,'#d2b1ea'],['实测',240,240,'#74e2cf'],['原理解读',180,40,'#8eb9ef'],['结尾',60,20,'#f4ce7c']]
+  seed=31
+  for(let [name,full,min,c] of tracks){
+    const el=document.createElement('div');el.className='track';el.style.color=c
+    let wave=''
+    for(let i=0;i<full/2;i++){
+      const v=(.17+rand()*.83)*(19+Math.sin(i/5)*8+13*rand())
+      wave+='M'+(i*2+1)+' '+(42-v)+'v'+2*v
+    }
+    el.innerHTML=`<strong>`+name+`</strong><svg preserveAspectRatio="none" viewBox="0 0 `+full+` 84"><path d="`+wave+`" stroke="currentColor" stroke-width="1.2"/></svg><small></small>`
+    $('#timeline').append(el)
+  }
+  function recut(){
+    target=Number($('#minutes').value)
+    let total=target*60,short=Math.round(20+(total-360)/9),long=(total-240-short*2)/2
+    const times=[short,long,240,long,short]
+    for(let [i,el] of [...document.querySelectorAll('.track')].entries()){
+      el.style.flex=times[i]+' 1 0px'
+      el.querySelector('small').textContent=time(times[i])
+    }
+    $('#plan').textContent=total===720?'原片 12 分钟。拖动下方滑杆，试试少讲几分钟。':
+    '背景和原理解读各剪掉 '+time(180-long)+'，开场和结尾各剪掉 '+time(60-short)+'，实测保留 4 分钟。'
+    $('#clock span').textContent=time(total)
+    $('output').textContent=target+' 分钟'
+  }
+  $('#minutes').oninput=recut
+  $('#undo').onclick=()=>{$('#minutes').value=12;recut()};recut()
+}
+function fit(small){
+  stage.classList.toggle('compact',small)
+  post(small?'compact':'regular');dragBounds()
+}
+function paper(o){
+  fit(false);haze('#c0805d')
+  const text=v=>typeof v==='string'?v:''
+  if(o.kind==='html'){
+    const frame=document.createElement('iframe')
+    frame.setAttribute('sandbox','');frame.title='自定义回答'
+    frame.srcdoc=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:20px/1.7 'PingFang SC';color:#fff9e9;margin:0;overflow-wrap:anywhere}summary{cursor:pointer}</style>`+text(o.body)
+    section.replaceChildren(frame);return
+  }
+  section.innerHTML='<article class="paper"><div class="scroll"></div></article>'
+  const dest=$('.scroll')
+  function line(tag,str,cls=''){
+    const el=document.createElement(tag);el.className=cls;el.textContent=str;dest.append(el);return el
+  }
+  if(text(o.label))line('div',o.label,'label')
+  if(text(o.title))line('h1',o.title)
+  if(o.kind==='bars' && Array.isArray(o.items)){
+    const items=o.items.filter(i=>i&&Number.isFinite(i.value)&&i.value>=0).slice(0,50)
+    const max=Math.max(...items.map(i=>i.value))||1
+    for(const i of items){
+      const el=line('div','','row')
+      el.innerHTML='<div></div><span><em></em></span><b></b>'
+      el.firstChild.textContent=text(i.label)
+      el.querySelector('em').style.width=100*i.value/max+'%'
+      el.lastChild.textContent=i.value+' '+text(o.unit)
+    }
+  }
+  if(text(o.body)){
+    const simple=!o.title&&text(o.body).length<62
+    line(simple?'h1':'p',o.body)
+  }
+  if(o.kind==='text'&&dest.scrollHeight<=221){
+    fit(true)
+    if(dest.scrollHeight>dest.clientHeight)fit(false)
+  }
+}
+const quote={kind:'text',label:'七号造物所　/　开场白',title:'“等一下，我改主意了。”',body:'你说完这句话，鼠标已经按下去了。\n它能在松手之前停住吗？'}
+let scene=0,demo=false
+function show(n){
+  scene=(n+3)%3;dragging=false;fit(false)
+  stage.style.setProperty('--accent',['#ffd59c','#86eddb','#ffc997'][scene])
+  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',scene===i))
+  ;[shadow,edit,()=>paper(quote)][scene]()
+}
+function start(o,test){
+  stage.classList.toggle('test',test)
+  demo=o.kind==='demo'
+  if(demo){
+    for(let [i,title] of ['拖动太阳','剪一段片','一句开场'].entries()){
+      const b=document.createElement('button');b.textContent=title;b.onclick=()=>show(i);$('nav').append(b)
+    }
+    show(0)
+  }else paper(o)
+  dragBounds()
+}
+function dragBounds(){const r=$('#drag').getBoundingClientRect();post([r.x,r.y,r.width,r.height])}
+const post=action=>window.webkit.messageHandlers.field.postMessage(action)
+$('#close').onclick=$('#esc').onclick=()=>post('close')
+document.onkeydown=e=>{
+  if(!demo||e.target.matches('input'))return
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft')show(scene+(e.key==='ArrowRight'?1:-1))
+}
+function check(n){
+  function assert(v,m){if(!v)throw new Error(m)}
+  if(n===0){
+    assert($('#length').textContent==='5.89','initial projection')
+    return 'initial shadow'
+  }
+  if(n===1){
+    for(let i=0;i<18;i++)$('#sun').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp'}))
+    assert($('#length').textContent==='3.00','45 degrees')
+    elevation=12;landscape();assert($('#length').textContent==='14.11','12 degrees')
+    elevation=60;landscape();return 'shadow at 45, 12 and 60 degrees'
+  }
+  if(n===2){
+    $('nav button:nth-child(2)').click()
+    for(let i=6;i<=12;i+=.5){
+      $('#minutes').value=i;$('#minutes').oninput()
+      const sum=[...document.querySelectorAll('.track small')].reduce((s,b)=>s+Number(b.textContent.slice(0,2))*60+Number(b.textContent.slice(3)),0)
+      assert(sum===i*60,'time mismatch')
+    }
+    $('#minutes').value=8;$('#minutes').oninput()
+    return '13 timeline durations'
+  }
+  if(n===3){show(2);assert(stage.classList.contains('compact'),'compact');return 'short answer'}
+  if(n===4){
+    paper({kind:'bars',label:'比较',title:'三种剪法，节奏有多快？',items:[{label:'原片',value:12},{label:'精剪',value:8},{label:'极速版',value:6}],unit:'分钟'})
+    assert($('.row:nth-child(5) em').style.width==='50%','bar scale')
+    return 'data'
+  }
+  if(n===5){
+    paper({kind:'text',body:'<i>test</i>'.repeat(120)})
+    assert(!$('.paper i')&&$('.scroll').scrollHeight>$('.scroll').clientHeight,'long text')
+    paper({kind:'html',body:'<h1>一行自定义排版</h1><details open><summary>展开</summary>HTML + SVG</details><svg width="300" height="120"><circle cx="60" cy="60" r="50" fill="#fba"/></svg>'})
+    return 'long text, escaping and sandboxed HTML'
+  }
+  return 'done'
+}
+</script>
