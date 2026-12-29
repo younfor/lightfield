@@ -3,7 +3,7 @@
 > 脱离对话框的 macOS 原生桌面呈现层与通用 Agent Skill：为每次回答现场渲染 **静态 HTML + 内联 SVG 画布**、**原生 Markdown 备注卡**、**置顶 Markdown 便签**、**轻量气泡** 与 **屏幕标注**。
 
 - **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**展示无需麦克风、录屏权限或 API Key**，空闲 5 分钟自动退出。
-- **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；正文溢出或为空时自动回退纯文本。
+- **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；文字超出预设高度时自动增高，超过屏幕可用空间时在正文内滚动。正文为空或横向溢出时回退纯文本。
 - **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
 - **无缝接入 SkyDive**：支持交互画布的 [SkyDive](https://github.com/younfor/skydive) 在线时复用其浮层。旧版在线时，默认由独立宿主呈现画布，追问仍转发且不另外落盘。使用 `lightfield-cli status` 的 `canvas_mode` 查看画布路由。
 
