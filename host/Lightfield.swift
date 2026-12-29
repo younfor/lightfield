@@ -53,6 +53,8 @@ final class LightfieldWebView: WKWebView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Leave editing shortcuts, candidate confirmation and Esc to AppKit.
+        if window?.firstResponder is NSTextView { return false }
         if event.keyCode == 53 {
             onDismiss?()
             return true
@@ -102,7 +104,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private static let minimizedWidth: CGFloat = 272
     private static let minimizedHeight: CGFloat = 36
 
-    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 340), sharingType: .readOnly)
+    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 340), sharingType: .readOnly, nonactivating: false)
     let topBar = LightfieldDragBar()
     private let dragGrip = NSView()
     private let barTitle = NSTextField(labelWithString: "Lightfield")
@@ -121,6 +123,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private var baseCanvasFrame = NSRect.zero
     private var extraBottomHeight: CGFloat = 0
     private var replyOpen = false
+    private var replySession = 0
+    var editingReply: Bool { replyOpen && replyInput.currentEditor() != nil }
     private var activeQuote = ""
     private(set) var minimized = false
     private var expandedFrame = NSRect.zero
@@ -163,7 +167,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     override init() {
         super.init()
         window.ignoresMouseEvents = false
-        // A nonactivating panel still needs key focus for the first WebKit drag.
+        // Keep the canvas passive on presentation, focus it on user interaction.
         window.becomesKeyOnlyIfNeeded = false
         window.hasShadow = false
         window.sharingType = .readOnly
@@ -321,6 +325,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     @objc private func submitReplyClicked() {
+        guard replyOpen else { return }
         let q = replyInput.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let quote = activeQuote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -497,16 +502,23 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func openReplyBarCapturingSelection() {
-        guard let page = web, !page.isHidden else {
-            openReplyBar(quote: "")
-            return
+        guard !replyOpen, let page = web else { return }
+        // Request the selection while WebKit still has focus, but never gate
+        // opening or typing on a round trip to its content process.
+        replySession += 1
+        let session = replySession
+        if !page.isHidden {
+            page.evaluateJavaScript("String(window.getSelection() || '').trim().slice(0, 480)") {
+                [weak self, weak page] value, _ in
+                guard let self, let page, self.web === page, self.replyOpen,
+                      self.replySession == session, let text = value as? String,
+                      !text.isEmpty else { return }
+                self.activeQuote = String(text.prefix(240))
+                self.layoutReplyBar()
+                self.updateReplyPlaceholder()
+            }
         }
-        let script = "window.getSelection ? String(window.getSelection()).trim() : ''"
-        page.evaluateJavaScript(script) { [weak self] value, _ in
-            guard let self else { return }
-            let sel = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            self.openReplyBar(quote: sel)
-        }
+        openReplyBar(quote: "")
     }
 
     func openReplyBar(quote: String) {
@@ -519,13 +531,23 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right.fill", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
         layoutReplyBar()
         updateReplyPlaceholder()
+        // Presentations use orderFrontRegardless without activation. Only an
+        // explicit reply requests the keyboard and the native IME field editor.
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(replyInput)
+        let session = replySession
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.replyOpen, self.replySession == session,
+                  self.window.isKeyWindow, !self.editingReply else { return }
+            self.window.makeFirstResponder(self.replyInput)
+        }
     }
 
     func closeReplyBar() {
         guard replyOpen else { return }
         replyOpen = false
+        window.makeFirstResponder(nil)
         activeQuote = ""
         replyBar.isHidden = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
@@ -637,7 +659,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         minimized = false
         expandedFrame = .zero
         edgeColors = []
-        replyOpen = false
+        if replyOpen {
+            replyOpen = false
+            window.makeFirstResponder(nil)
+        }
         activeQuote = ""
         extraBottomHeight = 0
         replyBar.isHidden = true
