@@ -388,3 +388,64 @@ final class ThinkingIndicatorView: NSView {
         }
     }
 }
+
+/// The expiry and every displayed second use the same monotonic deadline.
+/// AppKit only. A single overlay can own several callouts with one lifetime.
+final class DismissCountdown {
+    private var pending: DispatchWorkItem?
+    private var labels: [NSTextField] = []
+    var visibleText: String { labels.first?.stringValue ?? "" }
+
+    func addBadge(below rect: NSRect, in parent: NSView) {
+        let badge = NSView(frame: NSRect(x: max(0, rect.maxX - 104),
+                                         y: max(0, rect.minY - 32), width: 104, height: 24))
+        badge.wantsLayer = true
+        badge.layer?.backgroundColor = NSColor(srgbRed: 0.045, green: 0.10, blue: 0.15, alpha: 0.94).cgColor
+        badge.layer?.cornerRadius = 12
+        badge.layer?.borderWidth = 1
+        badge.layer?.borderColor = NSColor.white.withAlphaComponent(0.19).cgColor
+        let label = NSTextField(labelWithString: "")
+        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        label.alignment = .center
+        label.frame = badge.bounds.insetBy(dx: 2, dy: 3)
+        badge.addSubview(label)
+        parent.addSubview(badge)
+        labels.append(label)
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+        for label in labels { label.superview?.removeFromSuperview() }
+        labels.removeAll()
+    }
+
+    func start(seconds: TimeInterval, onExpire: @escaping () -> Void) {
+        pending?.cancel()
+        guard seconds.isFinite, seconds > 0 else { cancel(); return }
+        refresh(deadline: .now() + seconds, onExpire: onExpire)
+    }
+
+    private func refresh(deadline: DispatchTime, onExpire: @escaping () -> Void) {
+        let now = DispatchTime.now()
+        guard now < deadline else {
+            cancel()
+            onExpire()
+            return
+        }
+        var next = deadline
+        if !labels.isEmpty {
+            let remaining = Int(ceil(Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9))
+            for label in labels {
+                label.stringValue = "\(remaining) 秒后关闭"
+                label.textColor = remaining <= 5 ? .systemOrange : .white
+            }
+            next = deadline - Double(remaining - 1)
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.refresh(deadline: deadline, onExpire: onExpire)
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: next, execute: work)
+    }
+}

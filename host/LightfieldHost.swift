@@ -266,6 +266,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "lightfieldActive": lightfield.active,
                 "lightfieldPreparing": lightfield.preparing,
                 "lightfieldPhases": lightfield.lastPhases,
+                "lightfieldCountdown": lightfield.countdownText,
+                "cardCountdown": overlay.countdownText,
                 "overlayVisible": overlay.isVisible,
                 "notesOpen": notes.isOpen,
                 "notesPreview": notes.previewMode,
