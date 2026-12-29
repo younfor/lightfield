@@ -52,7 +52,8 @@ final class AnnotationOverlay: NSObject {
     private var nextAutoId: Int = 1
     private var activeStrokePts: [CGPoint] = []
     private var activeStrokeLayer: CAShapeLayer?
-    private var timer: Timer?
+    private let countdown = DismissCountdown()
+    var countdownText: String { countdown.visibleText }
     private var sequence: Int = 0
 
     override init() {
@@ -79,8 +80,7 @@ final class AnnotationOverlay: NSObject {
         window.ignoresMouseEvents = (mode == .passthrough)
         if mode != .passthrough {
             isSticky = true
-            timer?.invalidate()
-            timer = nil
+            countdown.cancel()
             render(animate: false)
         } else if items.isEmpty {
             clear(animated: false)
@@ -290,8 +290,7 @@ final class AnnotationOverlay: NSObject {
 
     func clear(animated: Bool = true) {
         sequence += 1
-        timer?.invalidate()
-        timer = nil
+        countdown.cancel()
         items = []
         itemHitRects = [:]
         itemCloseRects = [:]
@@ -421,8 +420,7 @@ final class AnnotationOverlay: NSObject {
 
     private func render(animate: Bool) {
         sequence += 1
-        timer?.invalidate()
-        timer = nil
+        countdown.cancel()
         itemHitRects = [:]
         itemCloseRects = [:]
         hoveringEraseTargetId = nil
@@ -795,6 +793,9 @@ final class AnnotationOverlay: NSObject {
                 let cardFrame = addCallout(text: labelText, title: item["title"] as? String, near: anchorPt,
                            position: (item["position"] as? String) ?? currentPosition, accent: accent,
                            fontSize: itemFont, in: canvas, bounds: frame.size, animate: animate)
+                if !isSticky && currentDuration > 0 {
+                    countdown.addBadge(below: cardFrame, in: canvas)
+                }
                 itemHitRects[itemId] = cardFrame
                 addCloseBadge(for: itemId, near: cardFrame, in: canvas, bounds: frame.size)
 
@@ -810,7 +811,7 @@ final class AnnotationOverlay: NSObject {
 
         let token = sequence
         if !isSticky && currentDuration > 0 {
-            timer = Timer.scheduledTimer(withTimeInterval: currentDuration, repeats: false) { [weak self] _ in
+            countdown.start(seconds: currentDuration) { [weak self] in
                 guard let self, self.sequence == token else { return }
                 self.clear(animated: true)
             }
