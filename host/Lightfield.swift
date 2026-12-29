@@ -74,7 +74,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private var extraBottomHeight: CGFloat = 0
     private var replyOpen = false
     private var activeQuote = ""
-    private var dismissWorkItem: DispatchWorkItem?
+    private let countdown = DismissCountdown()
+    var countdownText: String { countdown.visibleText }
     private var scaffold: NSView?
     private var headline: NSTextField?
     private var lines: [CALayer] = []
@@ -267,8 +268,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func openReplyBar(quote: String) {
-        dismissWorkItem?.cancel()
-        dismissWorkItem = nil
+        countdown.cancel()
         activeQuote = String(quote.prefix(240))
         replyOpen = true
         timing.isHidden = true
@@ -413,8 +413,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     func dismiss() {
         let wasActive = web != nil || presented
         generation += 1
-        dismissWorkItem?.cancel()
-        dismissWorkItem = nil
+        countdown.cancel()
         replyOpen = false
         activeQuote = ""
         extraBottomHeight = 0
@@ -615,8 +614,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         if pending != nil { timing.isHidden = false }
         timing.stringValue = (phases + (pending.map { [$0] } ?? [])).joined(separator: "    →    ")
         timing.sizeToFit()
-        let width = min(window.frame.width, timing.frame.width+32)
-        timing.frame = NSRect(x: (window.frame.width-width)/2, y: 3, width: width, height: 22)
+        let available = countdownText.isEmpty ? window.frame.width : baseCanvasFrame.maxX - 112
+        let width = min(available, timing.frame.width + 32)
+        timing.lineBreakMode = .byTruncatingMiddle
+        timing.frame = NSRect(x: (available - width) / 2, y: 11, width: width, height: 22)
     }
 
     func webView(_ page: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -657,6 +658,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             self.plain = ""
             page.isHidden = false
             self.presented = true
+            if self.duration > 0, !self.replyOpen, let root = self.window.contentView {
+                let current = self.generation
+                self.countdown.addBadge(below: page.frame, in: root)
+                self.countdown.start(seconds: Double(self.duration)) { [weak self] in
+                    guard let self, self.generation == current, !self.replyOpen else { return }
+                    self.dismiss()
+                }
+            }
             self.updateStrip("正在采样首帧…")
             self.window.orderFrontRegardless()
             self.onStateChange?(true, self.currentCardText)
@@ -665,14 +674,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             let token = self.generation
             DispatchQueue.main.asyncAfter(deadline: .now()+6) { [weak self] in
                 if self?.generation == token && self?.replyOpen == false { self?.timing.isHidden = true }
-            }
-            if self.duration > 0 {
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, self.generation == token, !self.replyOpen else { return }
-                    self.dismiss()
-                }
-                self.dismissWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now()+Double(self.duration), execute: work)
             }
             let draw = self.now
             // Ask WebKit for a composited frame of our own markup, not a screen capture.
