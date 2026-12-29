@@ -293,6 +293,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp_clear.add_argument('--all', action='store_true', help='Also dismiss toast and close floating notes')
     sp_clear.add_argument('--instant', action='store_true')
 
+    sp_replies = sub.add_parser('replies', help='Read recent in-card SideAsk / Reply comments logged by standalone host')
+    sp_replies.add_argument('--limit', '-n', type=int, default=10, help='Maximum recent entries to return (default: 10)')
+    sp_replies.add_argument('--clear', action='store_true', help='Clear replies log after reading')
+
     sub.add_parser('quit', help='Stop the standalone lightfield-host daemon')
     return p
 
@@ -456,6 +460,26 @@ def main(argv: list[str] | None = None) -> int:
         if not res.get('ok') and res.get('error') == 'no_running_host':
             return _print_result({'ok': True, 'op': 'clear', 'note': 'already_idle'})
         return _print_result(res)
+
+    if args.command == 'replies':
+        log_file = STATE_DIR / 'replies.jsonl'
+        items: list[dict[str, Any]] = []
+        if log_file.is_file():
+            for line in log_file.read_text(encoding='utf-8', errors='replace').splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    items.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+            if args.clear:
+                try:
+                    log_file.unlink()
+                except OSError:
+                    pass
+        limit = max(1, int(args.limit))
+        return _print_result({'ok': True, 'count': len(items[-limit:]), 'replies': items[-limit:]})
 
     if args.command == 'quit':
         res = _send_unix(overlay_sock, {'op': 'quit'}, timeout=2.0)

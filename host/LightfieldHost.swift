@@ -40,6 +40,9 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         captions.anchorMode = "top_right"
         notes.applyTheme(theme)
+        lightfield.onReply = { [weak self] mode, question, quote, cardText in
+            self?.handleLightfieldReply(mode: mode, question: question, quote: quote, cardText: cardText)
+        }
         startUnixSocketServer()
         if idleTimeoutSeconds > 0 {
             idleTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
@@ -50,6 +53,73 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         cleanupSocket()
+    }
+
+    private func handleLightfieldReply(mode: String, question: String, quote: String, cardText: String) {
+        let entry: [String: Any] = [
+            "ts": Int(Date().timeIntervalSince1970),
+            "mode": mode,
+            "question": question,
+            "quote": quote,
+            "cardText": String(cardText.prefix(2000)),
+        ]
+        let logDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/state/lightfield")
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let logFile = logDir.appendingPathComponent("replies.jsonl")
+        if var line = try? JSONSerialization.data(withJSONObject: entry) {
+            line.append(UInt8(ascii: "\n"))
+            if FileManager.default.fileExists(atPath: logFile.path),
+               let fh = try? FileHandle(forWritingTo: logFile) {
+                fh.seekToEndOfFile()
+                fh.write(line)
+                try? fh.close()
+            } else {
+                try? line.write(to: logFile)
+                Darwin.chmod(logFile.path, 0o600)
+            }
+        }
+        // Forward to live SkyDive control.sock if running so voice/agent answers directly.
+        let skySock = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/state/skydive/control.sock").path
+        var payload = entry
+        payload["op"] = "lightfield_reply"
+        if forwardUnixSocket(path: skySock, payload: payload) {
+            captions.show(mode == "sideask" ? "已发送划词追问给 SkyDive…" : "已发送追问给 SkyDive…", save: false)
+        } else {
+            captions.show("已记录评论（可用 lightfield-cli replies 查看）", save: false)
+        }
+    }
+
+    private func forwardUnixSocket(path: String, payload: [String: Any]) -> Bool {
+        guard FileManager.default.fileExists(atPath: path),
+              var data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+        data.append(UInt8(ascii: "\n"))
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard bytes.count < maxLen else { return false }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: maxLen) { dst in
+                for i in 0..<bytes.count { dst[i] = bytes[i] }
+                dst[bytes.count] = 0
+            }
+        }
+        let res = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard res == 0 else { return false }
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            _ = Darwin.write(fd, base, data.count)
+        }
+        return true
     }
 
     private func cleanupSocket() {
