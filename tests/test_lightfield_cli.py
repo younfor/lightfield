@@ -184,6 +184,9 @@ class TestStandaloneLightfieldE2E(unittest.TestCase):
                 self.assertEqual(rc, 0, r_lf)
                 self.assertTrue(r_lf['ok'])
                 self.assertEqual(r_lf['mode'], 'standalone')
+                _, status = _run_cli('--socket', str(sock), 'status')
+                self.assertTrue(status['standalone']['canvasTalkAvailable'])
+                self.assertFalse(status['standalone']['voiceActive'])
 
                 # Reject unsafe HTML cleanly
                 rc, r_bad = _run_cli(
@@ -205,6 +208,9 @@ class TestStandaloneLightfieldE2E(unittest.TestCase):
                 # Markdown card + note + toast + clear
                 rc, r_card = _run_cli('--socket', str(sock), 'card', '--title', 'LF', '--duration', '2', '### OK\\n- `1`')
                 self.assertEqual(rc, 0, r_card)
+                _, status = _run_cli('--socket', str(sock), 'status')
+                self.assertTrue(status['standalone']['cardTalkAvailable'])
+                self.assertFalse(status['standalone']['voiceActive'])
 
                 rc, r_note = _run_cli('--socket', str(sock), 'note', '--preview', '# Memo')
                 self.assertEqual(rc, 0, r_note)

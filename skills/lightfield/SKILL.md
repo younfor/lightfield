@@ -1,6 +1,6 @@
 ---
 name: lightfield
-description: 在 macOS 桌面上脱离对话框直接渲染回答：支持 Lightfield 渐进式 HTML + 内联 SVG 画布（轮廓 → 正文 → 排版与矢量图形，零 JS 安全沙盒）、原生 Markdown 桌面备注卡、置顶 Markdown 便签浮窗、轻量气泡通知与屏幕标注。完全独立可用（零麦克风/零录屏权限/零 API Key），支持交互画布的 SkyDive 在线时可复用其浮层。用户说“用 Lightfield 渲染”、“在桌面画一个图/卡片展示”、“贴一张桌面备注卡”、“挂到桌面便签”或 Agent 想在桌面直观呈现定制排版/图表/摘要时使用。
+description: 在 macOS 桌面上脱离对话框直接渲染回答：支持 Lightfield 渐进式 HTML + 内联 SVG 画布（轮廓 → 正文 → 排版与矢量图形，零 JS 安全沙盒）、原生 Markdown 桌面备注卡、置顶 Markdown 便签浮窗、轻量气泡通知与屏幕标注。完全独立可用（展示无需麦克风、录屏权限或 API Key），支持交互画布的 SkyDive 在线时可复用其浮层。用户说“用 Lightfield 渲染”、“在桌面画一个图/卡片展示”、“贴一张桌面备注卡”、“挂到桌面便签”或 Agent 想在桌面直观呈现定制排版/图表/摘要时使用。
 no_vision: true
 priority: 92
 triggers:
@@ -19,6 +19,14 @@ triggers:
 - **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、溢出自动拒绝并回退纯文本），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点、自带渲染耗时条。
 - **原生 Markdown 备注卡（`card`）**、**置顶 Markdown 便签（`note`）**、**轻量气泡（`toast`）**、**屏幕标注（`draw`）**。
 - **独立与接入双模式**：无需启动 SkyDive 即可独立拉起轻量原生 `lightfield-host`（空闲 5 分钟自动退出）；支持交互画布的 SkyDive 在线时，优先通过 `~/.local/state/skydive/control.sock` 复用 SkyDive。旧版 SkyDive 在线时，定制画布自动使用独立宿主，划词追问仍转给 SkyDive。
+
+## 不启动 SkyDive 也能追问
+
+独立画布的麦克风和 Markdown 卡片的「语音对话」都会打开本机对话面板。只在主动开启语音时申请麦克风和语音识别权限。中文听写在本机完成，停顿后发送文字，可持续多轮。也可以直接打字。点「暂停听写」停止收音，点「结束对话」或按 Esc 同时丢弃尚未发送的队列。已投递的消息仍保留在 SuperA 中。
+
+请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
+
+从 SuperA 发卡会带上会话身份。命令行发卡会在首次追问时尝试匹配发卡终端，也可在子命令前明确传入 `--supera-session t1 --supera-created-at <毫秒时间戳>`。原会话不可用或未匹配时，为该卡新建一个会话，首次附上最多 2000 字卡片正文作为参考。后续沿用同一会话。投递结果不明时暂停，避免自动重发。
 
 ## 常用命令
 
