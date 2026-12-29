@@ -119,7 +119,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(_ title: String, size: NSSize) {
+    init(_ title: String, size: NSSize, sharingType: NSWindow.SharingType = .none) {
         super.init(contentRect:NSRect(origin:.zero,size:size),
                    styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         self.title = title
@@ -128,7 +128,7 @@ final class Panel: NSPanel {
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
         hidesOnDeactivate = false
-        sharingType = .none
+        self.sharingType = sharingType
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true

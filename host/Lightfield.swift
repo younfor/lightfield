@@ -1,13 +1,31 @@
 import AppKit
 import WebKit
 
+/// Native draggable header bar above the Lightfield canvas.
+/// Allows effortless normal dragging (no modifier key), double-click to minimize/restore,
+/// and houses all action buttons completely outside the HTML canvas so content is never obscured.
+final class LightfieldDragBar: NSView {
+    var onDoubleClick: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
+        }
+        window?.performDrag(with: event)
+    }
+}
+
 /// WKWebView subclass for Lightfield that enables single-click text selection,
-/// Option-drag window movement, Cmd+C / Cmd+A / Cmd+K (SideAsk) in accessory apps
-/// without an Edit menu, and Esc to dismiss.
+/// Option-drag window movement, Cmd+C / Cmd+A / Cmd+K (SideAsk) / Cmd+M (Minimize)
+/// in accessory apps without an Edit menu, and Esc to dismiss.
 final class LightfieldWebView: WKWebView {
     var onCopy: (() -> Void)?
     var onSelectAll: (() -> Void)?
     var onSideAsk: (() -> Void)?
+    var onMinimize: (() -> Void)?
     var onDismiss: (() -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -41,6 +59,10 @@ final class LightfieldWebView: WKWebView {
                 onSideAsk?()
                 return true
             }
+            if key == "m" {
+                onMinimize?()
+                return true
+            }
             if key == "w" {
                 onDismiss?()
                 return true
@@ -54,12 +76,23 @@ final class LightfieldWebView: WKWebView {
     }
 }
 
-/// One static, selectable desktop answer with native SideAsk/Reply, Copy & Close controls,
-/// in the same capture-excluded process as the pill.
-/// The timing strip, reply bar, and action buttons are native UI. Markup cannot write timing values or call Swift.
+/// One static, selectable desktop answer with a dedicated draggable header bar
+/// (SideAsk/Reply, Copy, Minimize & Close) placed outside the HTML canvas so controls never cover content.
+/// Capturable in screenshots (`sharingType = .readOnly`) by default.
+/// The timing strip, reply bar, and top bar are native UI. Markup cannot write timing values or call Swift.
 final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
-    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 300))
+    private static let topBarHeight: CGFloat = 32
+    private static let topBarGap: CGFloat = 6
+    private static let bottomAreaHeight: CGFloat = 42
+    private static let minimizedWidth: CGFloat = 272
+    private static let minimizedHeight: CGFloat = 36
+
+    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 340), sharingType: .readOnly)
+    let topBar = LightfieldDragBar()
+    private let dragGrip = NSView()
+    private let barTitle = NSTextField(labelWithString: "Lightfield")
     let closeButton = NSButton()
+    let minimizeButton = NSButton()
     let copyButton = NSButton()
     let replyButton = NSButton()
     private let replyBar = NSView()
@@ -74,6 +107,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private var extraBottomHeight: CGFloat = 0
     private var replyOpen = false
     private var activeQuote = ""
+    private(set) var minimized = false
+    private var expandedFrame = NSRect.zero
     private let countdown = DismissCountdown()
     var countdownText: String { countdown.visibleText }
     private var scaffold: NSView?
@@ -114,6 +149,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         super.init()
         window.ignoresMouseEvents = false
         window.hasShadow = false
+        window.sharingType = .readOnly
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         timing.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -122,10 +158,38 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         timing.wantsLayer = true
         timing.layer?.backgroundColor = NSColor(calibratedRed: 0.065, green: 0.12, blue: 0.17, alpha: 0.96).cgColor
         timing.layer?.cornerRadius = 10
+        setupTopBar()
+        setupReplyBar()
+    }
+
+    private func setupTopBar() {
+        topBar.wantsLayer = true
+        topBar.layer?.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.105, blue: 0.155, alpha: 0.92).cgColor
+        topBar.layer?.cornerRadius = 12
+        topBar.layer?.borderWidth = 1
+        topBar.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        topBar.onDoubleClick = { [weak self] in self?.toggleMinimize() }
+
+        dragGrip.wantsLayer = true
+        dragGrip.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.32).cgColor
+        dragGrip.layer?.cornerRadius = 2
+        topBar.addSubview(dragGrip)
+
+        barTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
+        barTitle.textColor = NSColor(white: 0.88, alpha: 0.92)
+        barTitle.lineBreakMode = .byTruncatingTail
+        barTitle.isSelectable = false
+        topBar.addSubview(barTitle)
+
         configureActionButton(closeButton, symbolName: "xmark", tooltip: "关闭 (Esc)", action: #selector(closeClicked))
+        configureActionButton(minimizeButton, symbolName: "minus", tooltip: "最小化 / 展开 (⌘M，双击标题栏)", action: #selector(minimizeClicked))
         configureActionButton(copyButton, symbolName: "doc.on.doc", tooltip: "复制文字 (可选中后 ⌘C)", action: #selector(copyClicked))
         configureActionButton(replyButton, symbolName: "bubble.left.and.text.bubble.right", tooltip: "追问 / SideAsk (选字划词追问，⌘K)", action: #selector(replyToggleClicked))
-        setupReplyBar()
+
+        topBar.addSubview(replyButton)
+        topBar.addSubview(copyButton)
+        topBar.addSubview(minimizeButton)
+        topBar.addSubview(closeButton)
     }
 
     private func configureActionButton(_ button: NSButton, symbolName: String, tooltip: String, action: Selector) {
@@ -136,22 +200,28 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         button.target = self
         button.action = action
         button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.10, blue: 0.15, alpha: 0.78).cgColor
-        button.layer?.cornerRadius = 14
-        button.layer?.borderWidth = 1
-        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
-        setButtonSymbol(button, name: symbolName, tint: NSColor(white: 0.96, alpha: 0.95))
+        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        button.layer?.cornerRadius = 11
+        button.layer?.borderWidth = 0.75
+        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        setButtonSymbol(button, name: symbolName, tint: NSColor(white: 0.95, alpha: 0.95))
     }
 
     private func setButtonSymbol(_ button: NSButton, name: String, tint: NSColor) {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         if let img = NSImage(systemSymbolName: name, accessibilityDescription: button.toolTip)?
             .withSymbolConfiguration(cfg) {
             img.isTemplate = true
             button.image = img
             button.contentTintColor = tint
         } else {
-            button.title = name == "xmark" ? "×" : (name == "doc.on.doc" ? "复制" : "问")
+            switch name {
+            case "xmark": button.title = "×"
+            case "minus": button.title = "−"
+            case "arrow.up.left.and.arrow.down.right": button.title = "↗"
+            case "doc.on.doc": button.title = "复制"
+            default: button.title = "问"
+            }
         }
     }
 
@@ -215,11 +285,18 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         dismiss()
     }
 
+    @objc private func minimizeClicked() {
+        toggleMinimize()
+    }
+
     @objc private func copyClicked() {
         copyText()
     }
 
     @objc private func replyToggleClicked() {
+        if minimized {
+            restore()
+        }
         if replyOpen {
             closeReplyBar()
         } else {
@@ -246,6 +323,121 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         onReply?(mode, q, quote, cardText)
     }
 
+    func toggleMinimize() {
+        if minimized {
+            restore()
+        } else {
+            minimize()
+        }
+    }
+
+    func minimize() {
+        guard !minimized, active || preparing, let root = window.contentView else { return }
+        countdown.cancel()
+        if replyOpen { closeReplyBar() }
+        expandedFrame = window.frame
+        minimized = true
+        web?.isHidden = true
+        scaffold?.isHidden = true
+        timing.isHidden = true
+        replyBar.isHidden = true
+
+        let pillW = Self.minimizedWidth
+        let pillH = Self.minimizedHeight
+        let area = (activeDisplayScreen(preferring: NSPoint(x: expandedFrame.midX, y: expandedFrame.midY))
+            ?? NSScreen.screens.first)?.visibleFrame ?? expandedFrame
+        let targetX = min(max(area.minX + 8, expandedFrame.maxX - pillW), area.maxX - pillW - 8)
+        let targetY = min(max(area.minY + 8, expandedFrame.maxY - pillH), area.maxY - pillH - 8)
+        let pillFrame = NSRect(x: targetX, y: targetY, width: pillW, height: pillH)
+        window.setFrame(pillFrame, display: true)
+        root.frame = NSRect(origin: .zero, size: pillFrame.size)
+        layoutTopBar(in: NSRect(origin: .zero, size: pillFrame.size), compact: true)
+    }
+
+    func restore() {
+        guard minimized, let root = window.contentView else { return }
+        minimized = false
+        let pillFrame = window.frame
+        var targetSize = expandedFrame.size
+        if targetSize.width < 240 || targetSize.height < 140 {
+            targetSize = NSSize(
+                width: max(baseCanvasFrame.width, 600),
+                height: baseCanvasFrame.height + Self.bottomAreaHeight + Self.topBarGap + Self.topBarHeight
+            )
+        }
+        let area = (activeDisplayScreen(preferring: NSPoint(x: pillFrame.midX, y: pillFrame.midY))
+            ?? NSScreen.screens.first)?.visibleFrame ?? pillFrame
+        let x = min(max(area.minX + 8, pillFrame.maxX - targetSize.width), area.maxX - targetSize.width - 8)
+        let y = min(max(area.minY + 8, pillFrame.maxY - targetSize.height), area.maxY - targetSize.height - 8)
+        let restored = NSRect(x: x, y: y, width: targetSize.width, height: targetSize.height)
+        window.setFrame(restored, display: true)
+        root.frame = NSRect(origin: .zero, size: restored.size)
+
+        let canvasY = Self.bottomAreaHeight + extraBottomHeight
+        let pageFrame = NSRect(x: baseCanvasFrame.minX, y: canvasY, width: baseCanvasFrame.width, height: baseCanvasFrame.height)
+        web?.frame = pageFrame
+        scaffold?.frame = pageFrame
+        if presented {
+            web?.isHidden = false
+        } else {
+            scaffold?.isHidden = false
+        }
+        layoutTopBar(in: pageFrame, compact: false)
+    }
+
+    private func updateBarTitle() {
+        if minimized {
+            let snippet = currentCardText
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
+        } else {
+            barTitle.stringValue = "Lightfield · 拖动移位"
+        }
+    }
+
+    private func layoutTopBar(in referenceFrame: NSRect, compact: Bool) {
+        let btnSize: CGFloat = 22
+        let gap: CGFloat = 6
+        let padX: CGFloat = 10
+
+        if compact {
+            topBar.frame = referenceFrame
+            topBar.layer?.cornerRadius = referenceFrame.height / 2
+            replyButton.isHidden = true
+            copyButton.isHidden = true
+            setButtonSymbol(minimizeButton, name: "arrow.up.left.and.arrow.down.right", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
+            minimizeButton.toolTip = "展开卡片 (⌘M)"
+        } else {
+            topBar.frame = NSRect(
+                x: referenceFrame.minX,
+                y: referenceFrame.maxY + Self.topBarGap,
+                width: referenceFrame.width,
+                height: Self.topBarHeight
+            )
+            topBar.layer?.cornerRadius = 12
+            replyButton.isHidden = false
+            copyButton.isHidden = false
+            setButtonSymbol(minimizeButton, name: "minus", tint: NSColor(white: 0.95, alpha: 0.95))
+            minimizeButton.toolTip = "最小化 (⌘M，双击标题栏)"
+        }
+
+        let barH = topBar.bounds.height
+        let btnY = round((barH - btnSize) / 2)
+        closeButton.frame = NSRect(x: topBar.bounds.width - padX - btnSize, y: btnY, width: btnSize, height: btnSize)
+        minimizeButton.frame = NSRect(x: closeButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
+        copyButton.frame = NSRect(x: minimizeButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
+        replyButton.frame = NSRect(x: copyButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
+
+        let gripW: CGFloat = 18
+        let gripH: CGFloat = 4
+        dragGrip.frame = NSRect(x: padX + 2, y: round((barH - gripH) / 2), width: gripW, height: gripH)
+        let titleX = dragGrip.frame.maxX + 8
+        let rightLimit = (compact ? minimizeButton.frame.minX : replyButton.frame.minX) - 8
+        barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(40, rightLimit - titleX), height: 16)
+        updateBarTitle()
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             closeReplyBar()
@@ -268,6 +460,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func openReplyBar(quote: String) {
+        if minimized { restore() }
         countdown.cancel()
         activeQuote = String(quote.prefix(240))
         replyOpen = true
@@ -285,7 +478,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyOpen = false
         activeQuote = ""
         replyBar.isHidden = true
-        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.96, alpha: 0.95))
+        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.95, alpha: 0.95))
         applyExtraBottomHeight(0)
         if let page = web {
             window.makeFirstResponder(page)
@@ -314,11 +507,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         frame.size.height += delta
         window.setFrame(frame, display: true)
         root.frame = NSRect(origin: .zero, size: frame.size)
-        let canvasY = 42 + extraBottomHeight
+        let canvasY = Self.bottomAreaHeight + extraBottomHeight
         let pageFrame = NSRect(x: baseCanvasFrame.minX, y: canvasY, width: baseCanvasFrame.width, height: baseCanvasFrame.height)
         web?.frame = pageFrame
         scaffold?.frame = pageFrame
-        positionActionButtons(in: pageFrame)
+        layoutTopBar(in: pageFrame, compact: false)
     }
 
     private func layoutReplyBar() {
@@ -344,29 +537,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         }
         replyInput.frame = NSRect(x: padX, y: 8, width: barW - padX * 2 - sendSize - 8, height: 22)
         replySendButton.frame = NSRect(x: barW - padX - sendSize, y: 7, width: sendSize, height: sendSize)
-    }
-
-    private func positionActionButtons(in pageFrame: NSRect) {
-        let btnSize: CGFloat = 28
-        let margin: CGFloat = 12
-        closeButton.frame = NSRect(
-            x: pageFrame.maxX - btnSize - margin,
-            y: pageFrame.maxY - btnSize - margin,
-            width: btnSize,
-            height: btnSize
-        )
-        copyButton.frame = NSRect(
-            x: closeButton.frame.minX - btnSize - 8,
-            y: closeButton.frame.minY,
-            width: btnSize,
-            height: btnSize
-        )
-        replyButton.frame = NSRect(
-            x: copyButton.frame.minX - btnSize - 8,
-            y: closeButton.frame.minY,
-            width: btnSize,
-            height: btnSize
-        )
     }
 
     func copyText() {
@@ -406,7 +576,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         setButtonSymbol(copyButton, name: "checkmark", tint: .systemGreen)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, self.generation == token else { return }
-            self.setButtonSymbol(self.copyButton, name: "doc.on.doc", tint: NSColor(white: 0.96, alpha: 0.95))
+            self.setButtonSymbol(self.copyButton, name: "doc.on.doc", tint: NSColor(white: 0.95, alpha: 0.95))
         }
     }
 
@@ -414,6 +584,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let wasActive = web != nil || presented
         generation += 1
         countdown.cancel()
+        minimized = false
+        expandedFrame = .zero
         replyOpen = false
         activeQuote = ""
         extraBottomHeight = 0
@@ -435,9 +607,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.contentView = nil
         timing.removeFromSuperview()
         replyBar.removeFromSuperview()
-        replyButton.removeFromSuperview()
-        closeButton.removeFromSuperview()
-        copyButton.removeFromSuperview()
+        topBar.removeFromSuperview()
         phases = []
         if wasActive {
             onStateChange?(false, "")
@@ -461,17 +631,19 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         preparing = true
         designSize = NSSize(width: w, height: h)
         let current = generation
-        let scale = min(1, (area.width-32)/CGFloat(w), (area.height-140)/CGFloat(h))
+        let chromeHeight = Self.bottomAreaHeight + Self.topBarGap + Self.topBarHeight
+        let scale = min(1, (area.width-32)/CGFloat(w), (area.height-chromeHeight-96)/CGFloat(h))
         let size = NSSize(width: ceil(CGFloat(w)*scale), height: ceil(CGFloat(h)*scale))
         let width = min(area.width-16, max(size.width, 600))
-        let bounds = NSRect(x: area.midX-width/2, y: area.midY-(size.height+42)/2,
-                            width: width, height: size.height+42)
+        let totalHeight = size.height + chromeHeight
+        let bounds = NSRect(x: area.midX-width/2, y: area.midY-totalHeight/2,
+                            width: width, height: totalHeight)
         let view = NSView(frame: NSRect(origin: .zero, size: bounds.size))
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let pageFrame = NSRect(x: (width-size.width)/2, y: 42, width: size.width, height: size.height)
+        let pageFrame = NSRect(x: (width-size.width)/2, y: Self.bottomAreaHeight, width: size.width, height: size.height)
         baseCanvasFrame = pageFrame
         extraBottomHeight = 0
         let page = LightfieldWebView(frame: pageFrame, configuration: config)
@@ -481,12 +653,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         page.onCopy = { [weak self] in self?.copyText() }
         page.onSelectAll = { [weak self] in self?.selectAllText() }
         page.onSideAsk = { [weak self] in self?.openReplyBarCapturingSelection() }
+        page.onMinimize = { [weak self] in self?.toggleMinimize() }
         page.onDismiss = { [weak self] in
             guard let self else { return }
             if self.replyOpen { self.closeReplyBar() } else { self.dismiss() }
         }
         web = page
         window.ignoresMouseEvents = false
+        window.sharingType = .readOnly
         window.setFrame(bounds, display: false)
         window.contentView = view
         page.isHidden = true
@@ -497,12 +671,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyBar.isHidden = true
         view.addSubview(replyBar)
 
-        positionActionButtons(in: pageFrame)
-        setButtonSymbol(copyButton, name: "doc.on.doc", tint: NSColor(white: 0.96, alpha: 0.95))
-        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.96, alpha: 0.95))
-        view.addSubview(replyButton, positioned: .above, relativeTo: page)
-        view.addSubview(copyButton, positioned: .above, relativeTo: replyButton)
-        view.addSubview(closeButton, positioned: .above, relativeTo: copyButton)
+        setButtonSymbol(copyButton, name: "doc.on.doc", tint: NSColor(white: 0.95, alpha: 0.95))
+        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.95, alpha: 0.95))
+        layoutTopBar(in: pageFrame, compact: false)
+        view.addSubview(topBar, positioned: .above, relativeTo: page)
 
         DispatchQueue.main.asyncAfter(deadline: .now()+0.10) { [weak self] in
             guard let self, self.generation == current, !self.presented else { return }
@@ -610,7 +782,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     private func updateStrip(_ pending: String? = nil) {
-        if replyOpen { return }
+        if replyOpen || minimized { return }
         if pending != nil { timing.isHidden = false }
         timing.stringValue = (phases + (pending.map { [$0] } ?? [])).joined(separator: "    →    ")
         timing.sizeToFit()
@@ -656,13 +828,16 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             self.scaffold = nil
             self.headline = nil
             self.plain = ""
-            page.isHidden = false
+            if !self.minimized {
+                page.isHidden = false
+            }
             self.presented = true
-            if self.duration > 0, !self.replyOpen, let root = self.window.contentView {
+            self.updateBarTitle()
+            if self.duration > 0, !self.replyOpen, !self.minimized, let root = self.window.contentView {
                 let current = self.generation
                 self.countdown.addBadge(below: page.frame, in: root)
                 self.countdown.start(seconds: Double(self.duration)) { [weak self] in
-                    guard let self, self.generation == current, !self.replyOpen else { return }
+                    guard let self, self.generation == current, !self.replyOpen, !self.minimized else { return }
                     self.dismiss()
                 }
             }
