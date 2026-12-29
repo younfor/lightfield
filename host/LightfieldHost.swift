@@ -1,6 +1,6 @@
 // Standalone lightweight macOS native host for Lightfield (staged HTML+SVG canvas)
 // and native Markdown cards, floating notes, inline-Markdown toasts, and screen annotations.
-// Zero microphone, zero screen-recording permissions, zero API keys.
+// Only explicit voice actions request microphone and on-device Speech access.
 //
 // Build with:
 //   swiftc -O -framework AppKit -framework QuartzCore -framework WebKit \
@@ -24,6 +24,61 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     private var serverFD: Int32 = -1
     private var acceptQueue = DispatchQueue(label: "com.lightfield.host.accept", qos: .userInteractive)
     private var forwardReplyOnly = false
+    private let canvasChat = CardConversation()
+    private let markdownChat = CardConversation()
+    private let talkChip = Panel("Lightfield · 语音", size: NSSize(width: 118, height: 28))
+    private var markdownText = ""
+    private var markdownFrame = NSRect.zero
+    private var presentation = 0
+
+    private func setupConversation() {
+        let button = NSButton(title: "语音对话", target: self, action: #selector(talkToMarkdown))
+        button.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.toolTip = "点击后开始听写，停顿自动发送到 SuperA"
+        button.bezelStyle = .rounded
+        button.frame = talkChip.contentView!.bounds
+        talkChip.contentView?.addSubview(button)
+        talkChip.level = .popUpMenu
+        overlay.onStateChange = { [weak self] in
+            self?.markdownText = ""
+            self?.talkChip.orderOut(nil)
+            self?.markdownChat.close()
+        }
+        lightfield.onEndConversation = { [weak self] in self?.canvasChat.close() }
+        markdownChat.onFinish = { [weak self] in
+            guard let self, self.overlay.isVisible, !self.markdownText.isEmpty else { return }
+            self.talkChip.orderFrontRegardless()
+        }
+    }
+
+    private func openCanvasChat(voice: Bool) {
+        guard lightfield.active, !lightfield.minimized else { return }
+        markdownChat.close()
+        lightfield.holdForConversation()
+        canvasChat.open(parent: lightfield.window, anchor: lightfield.window.frame,
+                        text: lightfield.currentCardText, startVoice: voice)
+    }
+
+    @objc private func talkToMarkdown() {
+        guard overlay.isVisible, !markdownText.isEmpty else { return }
+        canvasChat.close()
+        talkChip.orderOut(nil)
+        overlay.holdForConversation()
+        markdownChat.open(parent: overlay.window, anchor: markdownFrame, text: markdownText, startVoice: true)
+    }
+
+    private func attachTalkChip(_ obj: [String: Any], text: String) {
+        guard let id = overlay.items.last?["id"] as? String, let frame = overlay.itemHitRects[id] else { return }
+        markdownChat.bind(obj["superaSource"] as? [String: Any])
+        markdownText = text
+        markdownFrame = overlay.window.convertToScreen(frame)
+        let area = overlay.window.screen?.visibleFrame ?? overlay.window.frame
+        talkChip.setFrameOrigin(NSPoint(x: max(area.minX, min(markdownFrame.minX, area.maxX - 118)),
+                                       y: min(area.maxY - 28, max(area.minY, markdownFrame.maxY + 2))))
+        talkChip.orderFrontRegardless()
+    }
+
     private var lastActivityAt: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var idleTimer: Timer?
     private var theme = PanelTheme()
@@ -38,12 +93,14 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGPIPE, SIG_IGN)
         NSApp.setActivationPolicy(.accessory)
         captions.anchorMode = "top_right"
         notes.applyTheme(theme)
         lightfield.onReply = { [weak self] mode, question, quote, cardText in
             self?.handleLightfieldReply(mode: mode, question: question, quote: quote, cardText: cardText)
         }
+        setupConversation()
         startUnixSocketServer()
         if idleTimeoutSeconds > 0 {
             idleTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
@@ -53,10 +110,16 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        canvasChat.close()
+        markdownChat.close()
         cleanupSocket()
     }
 
     private func handleLightfieldReply(mode: String, question: String, quote: String, cardText: String) {
+        if canvasChat.isOpen {
+            canvasChat.enqueue(question, quote: quote)
+            return
+        }
         let entry: [String: Any] = [
             "ts": Int(Date().timeIntervalSince1970),
             "mode": mode,
@@ -93,7 +156,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         } else if forwardReplyOnly {
             captions.show("SkyDive 未连接，追问未发送。", save: false)
         } else {
-            captions.show("已记录评论（可用 lightfield-cli replies 查看）", save: false)
+            openCanvasChat(voice: false)
+            canvasChat.enqueue(question, quote: quote)
         }
     }
 
@@ -270,6 +334,10 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "mode": "standalone",
                 "pid": Int(ProcessInfo.processInfo.processIdentifier),
                 "lightfieldActive": lightfield.active,
+                "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
+                "voiceActive": canvasChat.listening || markdownChat.listening,
+                "cardTalkAvailable": talkChip.isVisible,
+                "canvasTalkAvailable": lightfield.active && !lightfield.voiceButton.isHidden,
                 "lightfieldPreparing": lightfield.preparing,
                 "lightfieldPhases": lightfield.lastPhases,
                 "lightfieldCountdown": lightfield.countdownText,
@@ -286,12 +354,18 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                   (240...1080).contains(w), (100...650).contains(h) else {
                 return (["ok": false, "error": "invalid_dimensions"], false)
             }
+            presentation += 1
             lightfield.slowPreview = (obj["slow"] as? Bool) ?? false
             lightfield.prepare(width: w, height: h)
             return (["ok": true, "op": "lightfield_prepare", "width": w, "height": h, "mode": "standalone"], false)
 
         case "lightfield":
+            presentation += 1
+            let version = presentation
             forwardReplyOnly = obj["forwardReplyOnly"] as? Bool ?? false
+            canvasChat.bind(obj["superaSource"] as? [String: Any])
+            if forwardReplyOnly { lightfield.onVoice = nil }
+            else { lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) } }
             let duration = max(0, min(300, (obj["duration"] as? NSNumber)?.intValue ?? 18))
             let slow = (obj["slow"] as? Bool) ?? false
             var data: [String: Any] = [
@@ -319,9 +393,11 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 // Staged slow showcase: 0.1s outline -> 1.1s plain text -> 2.3s full WebKit HTML+SVG
                 lightfield.prepare(width: w, height: h)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.10) { [weak self] in
+                    guard self?.presentation == version, self?.lightfield.preparing == true else { return }
                     self?.lightfield.previewText(plain)
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.30) { [weak self] in
+                    guard self?.presentation == version, self?.lightfield.preparing == true else { return }
                     _ = self?.lightfield.show(data, duration: duration, fallback: fallback)
                 }
                 return (["ok": true, "op": "lightfield", "slow": true, "mode": "standalone"], false)
@@ -359,6 +435,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "animate": (obj["animate"] as? Bool) ?? true,
             ]
             overlay.handle(payload, captions: captions)
+            attachTalkChip(obj, text: text)
             return (["ok": true, "op": "card", "mode": "standalone"], false)
 
         case "draw":

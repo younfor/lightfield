@@ -112,6 +112,21 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     let minimizeButton = NSButton()
     let copyButton = NSButton()
     let replyButton = NSButton()
+    let voiceButton = NSButton()
+    var onVoice: (() -> Void)? {
+        didSet {
+            // A stream may have laid out the bar before its route was known.
+            if let page = web, !minimized { layoutTopBar(in: page.frame, compact: false) }
+        }
+    }
+    var onEndConversation: (() -> Void)?
+    func holdForConversation() { countdown.cancel(); timing.isHidden = true }
+    @objc private func voiceClicked() {
+        if replyOpen { closeReplyBar() }
+        holdForConversation()
+        onVoice?()
+    }
+
     private let replyBar = NSView()
     private let quoteChip = NSView()
     private let quoteLabel = NSTextField(labelWithString: "")
@@ -202,6 +217,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         configureActionButton(copyButton, symbolName: "doc.on.doc", tooltip: "复制文字 (可选中后 ⌘C)", action: #selector(copyClicked))
         configureActionButton(replyButton, symbolName: "bubble.left.and.text.bubble.right", tooltip: "追问 / SideAsk (选字划词追问，⌘K)", action: #selector(replyToggleClicked))
 
+        configureActionButton(voiceButton, symbolName: "mic", tooltip: "连续语音对话 · 停顿后自动发送到 SuperA", action: #selector(voiceClicked))
+        topBar.addSubview(voiceButton)
         topBar.addSubview(replyButton)
         topBar.addSubview(copyButton)
         topBar.addSubview(minimizeButton)
@@ -350,6 +367,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard !minimized, active || preparing, let root = window.contentView else { return }
         countdown.cancel()
         if replyOpen { closeReplyBar() }
+        onEndConversation?()
         expandedFrame = window.frame
         minimized = true
         web?.isHidden = true
@@ -442,11 +460,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         copyButton.frame = NSRect(x: minimizeButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
         replyButton.frame = NSRect(x: copyButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
 
+        voiceButton.isHidden = compact || onVoice == nil
+        voiceButton.frame = NSRect(x: replyButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
         let gripW: CGFloat = 16
         let gripH: CGFloat = 3
         dragGrip.frame = NSRect(x: padX + 2, y: round((barH - gripH) / 2), width: gripW, height: gripH)
         let titleX = dragGrip.frame.maxX + 8
-        let rightLimit = (compact ? minimizeButton.frame.minX : replyButton.frame.minX) - 8
+        let rightLimit = (compact ? minimizeButton.frame.minX : (voiceButton.isHidden ? replyButton.frame.minX : voiceButton.frame.minX)) - 8
         barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(40, rightLimit - titleX), height: 16)
         updateBarTitle()
         styleTopBar()
@@ -487,6 +507,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         dragGrip.layer?.backgroundColor = labelInk.withAlphaComponent(0.38).cgColor
         buttonInk = ink(colors.last!).withAlphaComponent(0.82)
         closeButton.contentTintColor = buttonInk
+        voiceButton.contentTintColor = buttonInk
         if !minimized { minimizeButton.contentTintColor = buttonInk }
         if !replyOpen { replyButton.contentTintColor = buttonInk }
         copyButton.contentTintColor = buttonInk
@@ -653,6 +674,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func dismiss() {
+        onEndConversation?()
         let wasActive = web != nil || presented
         generation += 1
         countdown.cancel()
