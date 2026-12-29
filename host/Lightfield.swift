@@ -1,16 +1,68 @@
 import AppKit
 import WebKit
 
-/// One static, click-through answer, in the same capture-excluded process as the pill.
-/// The timing strip is native UI. Markup cannot write timing values or call Swift.
+/// WKWebView subclass for Lightfield that enables single-click text selection,
+/// Option-drag window movement, Cmd+C / Cmd+A copy/select-all in accessory apps
+/// without an Edit menu, and Esc to dismiss.
+final class LightfieldWebView: WKWebView {
+    var onCopy: (() -> Void)?
+    var onSelectAll: (() -> Void)?
+    var onDismiss: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.option) {
+            window?.performDrag(with: event)
+            return
+        }
+        window?.makeKey()
+        super.mouseDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 53 {
+            onDismiss?()
+            return true
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command {
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if key == "c" {
+                onCopy?()
+                return true
+            }
+            if key == "a" {
+                onSelectAll?()
+                return true
+            }
+            if key == "w" {
+                onDismiss?()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onDismiss?()
+    }
+}
+
+/// One static, selectable desktop answer with native Copy & Close controls,
+/// in the same capture-excluded process as the pill.
+/// The timing strip and action buttons are native UI. Markup cannot write timing values or call Swift.
 final class Lightfield: NSObject, WKNavigationDelegate {
     let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 300))
-    private var web: WKWebView?
+    let closeButton = NSButton()
+    let copyButton = NSButton()
+    private var web: LightfieldWebView?
     private var designSize = NSSize.zero
     private var scaffold: NSView?
     private var headline: NSTextField?
     private var lines: [CALayer] = []
     private var plain = ""
+    private var fullPlain = ""
     private(set) var preparing = false
     private var started = 0.0
     private var generation = 0
@@ -28,13 +80,14 @@ final class Lightfield: NSObject, WKNavigationDelegate {
 
     func previewText(_ text: String) {
         plain = text
+        fullPlain = text
         showText()
         updateStrip("离线试映 · 正文")
     }
 
     override init() {
         super.init()
-        window.ignoresMouseEvents = true
+        window.ignoresMouseEvents = false
         window.hasShadow = false
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -44,6 +97,84 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         timing.wantsLayer = true
         timing.layer?.backgroundColor = NSColor(calibratedRed: 0.065, green: 0.12, blue: 0.17, alpha: 0.96).cgColor
         timing.layer?.cornerRadius = 10
+        configureActionButton(closeButton, symbolName: "xmark", tooltip: "关闭 (Esc)", action: #selector(closeClicked))
+        configureActionButton(copyButton, symbolName: "doc.on.doc", tooltip: "复制文字 (可选中后 ⌘C)", action: #selector(copyClicked))
+    }
+
+    private func configureActionButton(_ button: NSButton, symbolName: String, tooltip: String, action: Selector) {
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.title = ""
+        button.toolTip = tooltip
+        button.target = self
+        button.action = action
+        button.wantsLayer = true
+        button.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.10, blue: 0.15, alpha: 0.78).cgColor
+        button.layer?.cornerRadius = 14
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        setButtonSymbol(button, name: symbolName, tint: NSColor(white: 0.96, alpha: 0.95))
+    }
+
+    private func setButtonSymbol(_ button: NSButton, name: String, tint: NSColor) {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        if let img = NSImage(systemSymbolName: name, accessibilityDescription: button.toolTip)?
+            .withSymbolConfiguration(cfg) {
+            img.isTemplate = true
+            button.image = img
+            button.contentTintColor = tint
+        } else {
+            button.title = name == "xmark" ? "×" : "复制"
+        }
+    }
+
+    @objc private func closeClicked() {
+        dismiss()
+    }
+
+    @objc private func copyClicked() {
+        copyText()
+    }
+
+    func copyText() {
+        let token = generation
+        let fallbackText = fullPlain.isEmpty ? plain : fullPlain
+        guard let page = web, !page.isHidden else {
+            writeClipboard(fallbackText, token: token)
+            return
+        }
+        let script = """
+        (()=>{const sel=window.getSelection?String(window.getSelection()).trim():'';
+        if(sel) return sel;
+        return (document.body&&document.body.innerText)?document.body.innerText.trim():'';})()
+        """
+        page.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self else { return }
+            let picked = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.writeClipboard(picked.isEmpty ? fallbackText : picked, token: token)
+        }
+    }
+
+    private func selectAllText() {
+        guard let page = web, !page.isHidden else { return }
+        let script = """
+        (()=>{const r=document.createRange();r.selectNodeContents(document.body);
+        const s=window.getSelection();s.removeAllRanges();s.addRange(r);})()
+        """
+        page.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    private func writeClipboard(_ text: String, token: Int) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(cleaned, forType: .string)
+        setButtonSymbol(copyButton, name: "checkmark", tint: .systemGreen)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.generation == token else { return }
+            self.setButtonSymbol(self.copyButton, name: "doc.on.doc", tint: NSColor(white: 0.96, alpha: 0.95))
+        }
     }
 
     func dismiss() {
@@ -52,6 +183,7 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         web?.stopLoading()
         web = nil
         plain = ""
+        fullPlain = ""
         lines.removeAll()
         scaffold = nil
         headline = nil
@@ -61,6 +193,8 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         window.orderOut(nil)
         window.contentView = nil
         timing.removeFromSuperview()
+        closeButton.removeFromSuperview()
+        copyButton.removeFromSuperview()
         phases = []
     }
 
@@ -91,12 +225,16 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let page = WKWebView(frame: NSRect(x: (width-size.width)/2, y: 42,
-                                          width: size.width, height: size.height), configuration: config)
+        let pageFrame = NSRect(x: (width-size.width)/2, y: 42, width: size.width, height: size.height)
+        let page = LightfieldWebView(frame: pageFrame, configuration: config)
         page.navigationDelegate = self
         page.setValue(false, forKey: "drawsBackground")
         page.pageZoom = scale
+        page.onCopy = { [weak self] in self?.copyText() }
+        page.onSelectAll = { [weak self] in self?.selectAllText() }
+        page.onDismiss = { [weak self] in self?.dismiss() }
         web = page
+        window.ignoresMouseEvents = false
         window.setFrame(bounds, display: false)
         window.contentView = view
         page.isHidden = true
@@ -104,6 +242,26 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         timing.frame = NSRect(x: 0, y: 2, width: width, height: 28)
         timing.isHidden = true
         view.addSubview(timing)
+
+        // Top-right native Copy & Close pills anchored inside the canvas corner.
+        let btnSize: CGFloat = 28
+        let margin: CGFloat = 12
+        closeButton.frame = NSRect(
+            x: pageFrame.maxX - btnSize - margin,
+            y: pageFrame.maxY - btnSize - margin,
+            width: btnSize,
+            height: btnSize
+        )
+        copyButton.frame = NSRect(
+            x: closeButton.frame.minX - btnSize - 8,
+            y: closeButton.frame.minY,
+            width: btnSize,
+            height: btnSize
+        )
+        setButtonSymbol(copyButton, name: "doc.on.doc", tint: NSColor(white: 0.96, alpha: 0.95))
+        view.addSubview(copyButton, positioned: .above, relativeTo: page)
+        view.addSubview(closeButton, positioned: .above, relativeTo: copyButton)
+
         DispatchQueue.main.asyncAfter(deadline: .now()+0.10) { [weak self] in
             guard let self, self.generation == current, !self.presented else { return }
             self.showScaffold()
@@ -152,6 +310,7 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         let fontSize = min(25, max(16, h/7))
         label.font = .systemFont(ofSize: fontSize, weight: .medium)
         label.textColor = .white
+        label.isSelectable = true
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = max(1, min(4, Int((h-26)/(fontSize*1.4))))
         label.frame = box.bounds.insetBy(dx: inset, dy: 12)
@@ -191,11 +350,12 @@ final class Lightfield: NSObject, WKNavigationDelegate {
         phases = ["回答 \(request) ms", String(format: "图文校验 %.2f ms", validation)]
         if slowPreview { phases[0] = "离线试映" }
         plain = data["plain"] as? String ?? ""
+        fullPlain = plain
         showText()
         let doc = """
         <!doctype html><html lang="zh"><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
-        <style>*{box-sizing:border-box}body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif}</style>
+        <style>*{box-sizing:border-box}body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;-webkit-user-select:text;user-select:text;cursor:text}svg{pointer-events:none;-webkit-user-select:none;user-select:none}::selection{background:rgba(142,229,212,0.38);color:#fff}</style>
         <body>\(html)</body></html>
         """
         page.loadHTMLString(doc, baseURL: nil)

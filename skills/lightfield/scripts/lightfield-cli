@@ -243,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_render.add_argument('--plain', default='', help='Plain text answer (required when HTML uses {{answer}}, also shown during staging)')
     sp_render.add_argument('--width', '-W', type=int, default=720, help='Canvas width in px (240-1080, default: 720)')
     sp_render.add_argument('--height', '-H', type=int, default=340, help='Canvas height in px (100-650, default: 340)')
-    sp_render.add_argument('--duration', '-d', type=int, default=18, help='Auto-dismiss seconds (0 = keep until cleared)')
+    sp_render.add_argument('--duration', '-d', type=int, default=45, help='Auto-dismiss seconds (0 = keep until closed)')
     sp_render.add_argument('--preview', action='store_true', help='Show the built-in koi Lightfield artwork')
     sp_render.add_argument('--slow', action='store_true', help='Use slow staged preview timing (0.1s outline -> 1.1s text -> 2.3s artwork)')
     sp_render.add_argument('--dismiss', action='store_true', help='Dismiss active Lightfield canvas')
@@ -346,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
             fields = build_preview_payload()
             if not fields:
                 return _print_result({'ok': False, 'error': 'preview_validation_failed'})
-            duration = args.duration if args.duration != 18 else 10
+            duration = args.duration if args.duration != 45 else 10
             payload = {
                 'op': 'lightfield',
                 'lightfield': fields['lightfield'],
