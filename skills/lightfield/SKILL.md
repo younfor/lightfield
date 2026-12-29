@@ -16,7 +16,7 @@ triggers:
 # Lightfield Desktop Rendering Skill（独立可用 · HTML+SVG + Markdown 原生桌面层）
 
 让任意 Agent（Claude Code / Codex / Antigravity / SuperA / SkyDive / Shell 脚本）通过 `lightfield-cli` 直接在 macOS 桌面上呈现定制界面：
-- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、溢出自动拒绝并回退纯文本），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点、自带渲染耗时条。
+- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、横向溢出回退纯文本，纵向按内容增高，超出屏幕时正文可滚动），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点、自带渲染耗时条。
 - **原生 Markdown 备注卡（`card`）**、**置顶 Markdown 便签（`note`）**、**轻量气泡（`toast`）**、**屏幕标注（`draw`）**。
 - **独立与接入双模式**：无需启动 SkyDive 即可独立拉起轻量原生 `lightfield-host`（空闲 5 分钟自动退出）；支持交互画布的 SkyDive 在线时，优先通过 `~/.local/state/skydive/control.sock` 复用 SkyDive。旧版 SkyDive 在线时，定制画布自动使用独立宿主，划词追问仍转给 SkyDive。
 

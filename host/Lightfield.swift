@@ -503,7 +503,12 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             return colors.count == 9 ? colors : []
         }
         if edgeColors.isEmpty { edgeColors = sample(0) }
-        if bottomColors.isEmpty { bottomColors = sample(bitmap.pixelsHigh - 1) }
+        if bottomColors.isEmpty {
+            // The last visible row of a scrolling page can run through a line
+            // of text. Use only the two outer margins for the footer gradient.
+            let bottom = sample(bitmap.pixelsHigh - 1)
+            if let first = bottom.first, let last = bottom.last { bottomColors = [first, last] }
+        }
         if !minimized { styleTopBar(); layoutFooter() }
     }
 
@@ -609,6 +614,30 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .font: NSFont.systemFont(ofSize: 13.0, weight: .regular),
             ]
         )
+    }
+
+    // Design height is a starting point. Keep the original type size and
+    // leave room for both native bars and a quoted reply on this display.
+    private func fitContent(_ cssHeight: CGFloat, in page: WKWebView) {
+        guard cssHeight.isFinite, let area = window.screen?.visibleFrame ?? activeDisplayScreen()?.visibleFrame else { return }
+        let limit = area.height - Self.topBarHeight - Self.bottomAreaHeight - 96
+        let height = min(limit, ceil(cssHeight * page.pageZoom))
+        let delta = height - baseCanvasFrame.height
+        guard delta > 0.5 else { return }
+        baseCanvasFrame.size.height = height
+        if minimized {
+            expandedFrame.size.height += delta
+            return
+        }
+        var frame = window.frame
+        frame.size.height += delta
+        frame.origin.y = max(area.minY + 48, frame.origin.y - delta)
+        window.setFrame(frame, display: false)
+        var body = baseCanvasFrame
+        body.origin.y += extraBottomHeight
+        page.frame = body
+        scaffold?.frame = body
+        layoutTopBar(in: body, compact: false)
     }
 
     private func applyExtraBottomHeight(_ targetExtra: CGFloat) {
@@ -884,14 +913,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
         <style>
         *{box-sizing:border-box}
-        body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;cursor:text}
+        body{margin:0;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;cursor:text}
         body,body *{-webkit-user-select:text!important;user-select:text!important}
         svg,svg *{pointer-events:none}
         svg text,svg tspan{pointer-events:visiblePainted!important;cursor:text}
         [data-lf-select],[data-lf-select] *{-webkit-user-select:all!important;user-select:all!important;cursor:pointer}
         summary,summary *{cursor:pointer}
         summary:hover,summary:focus-visible,[data-lf-select]:hover{outline:2px solid #50bda9;outline-offset:-2px;border-radius:5px}
-        body:has(details[open]){overflow-y:auto}
         ::selection{background:#1263b9;color:white;fill:white}
         </style>
         <body>\(html)</body></html>
@@ -964,13 +992,34 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     func webView(_ page: WKWebView, didFinish navigation: WKNavigation!) {
         guard web === page, !presented else { return }
-        // Only this fixed host-side probe runs. Reject clipped or empty answers.
+        // Only this fixed host-side probe runs. Measure text before sizing the native window.
         let motion = slowPreview ? (duration: 420, stagger: 95, limit: 18)
                                  : (duration: 125, stagger: 21, limit: 5)
         let probe = """
         (()=>{const b=document.body;
         const txt=(b.innerText||'').trim();
-        if (!txt || b.scrollWidth>innerWidth+2 || b.scrollHeight>innerHeight+2) return null;
+        if (!txt) return null;
+        // A fixed-height card with overflow:hidden can report a perfectly
+        // fitting document while its children extend below the viewport.
+        // Relax overflowing text boxes inside out. Ignore decorative SVG.
+        const boxes=Array.from(b.querySelectorAll('*'));
+        const disclosures=b.querySelector('details');
+        for (const el of boxes.reverse()) {
+          if (!(el instanceof HTMLElement)) continue;
+          if (el.scrollHeight<=el.clientHeight+1 && !(disclosures && el.querySelector('details'))) continue;
+          if (!el.textContent.trim()) continue;
+          const css=getComputedStyle(el);
+          if (css.display==='inline' || css.overflowY==='scroll') continue;
+          const h=el.offsetHeight;
+          el.style.setProperty('max-height','none','important');
+          el.style.setProperty('height','auto','important');
+          el.style.setProperty('min-height',h+'px','important');
+          if (el.scrollHeight>el.clientHeight+1) {
+            const border=el.offsetHeight-el.clientHeight;
+            el.style.setProperty('min-height',(el.scrollHeight+border)+'px','important');
+          }
+        }
+        if (b.scrollWidth>innerWidth+2) return null;
         // Join a full-width painted card to the native bar. Leave inset art alone.
         let solid=null, joinedBottom=false;
         const card=b.firstElementChild;
@@ -982,16 +1031,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
               solid=css.backgroundColor.slice(4,-1).split(',').map(Number);
             card.style.setProperty('border-top-left-radius','0','important');
             card.style.setProperty('border-top-right-radius','0','important');
-            // A single painted root can be shorter than the requested canvas.
-            // Fill only that transparent tail, leaving inset designs alone.
-            if (b.childElementCount===1 && r.bottom<=innerHeight+1) {
+            // Preserve the full painted edge whether the card needs to
+            // grow to its content or fill an otherwise transparent tail.
+            if (b.childElementCount===1) {
               if (r.bottom<innerHeight)
                 card.style.setProperty('min-height',innerHeight+'px','important');
-              if (Math.abs(card.getBoundingClientRect().bottom-innerHeight)<1) {
-                joinedBottom=true;
-                card.style.setProperty('border-bottom-left-radius','0','important');
-                card.style.setProperty('border-bottom-right-radius','0','important');
-              }
+              joinedBottom=true;
+              card.style.setProperty('border-bottom-left-radius','0','important');
+              card.style.setProperty('border-bottom-right-radius','0','important');
             }
           }
         }
@@ -1004,7 +1051,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 delay:Math.min(i,\(motion.limit))*\(motion.stagger),fill:'backwards'});
           });
         }
-        return {text:txt.slice(0,2400),solid,joinedBottom}})()
+        const height=Math.max(b.scrollHeight,document.documentElement.scrollHeight);
+        return {text:txt.slice(0,2400),solid,joinedBottom,height}})()
         """
         page.evaluateJavaScript(probe) { [weak self, weak page] value, _ in
             guard let self, let page, self.web === page else { return }
@@ -1018,6 +1066,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 self.edgeColors = [fill, fill]
                 if result["joinedBottom"] as? Bool == true { self.bottomColors = [fill, fill] }
                 if !self.minimized { self.styleTopBar() }
+            }
+            if let height = result["height"] as? NSNumber {
+                self.fitContent(CGFloat(height.doubleValue), in: page)
             }
             self.renderedText = bodyText
             self.phases.append(String(format: "WebKit 排版 %.1f ms", self.now - self.started))
