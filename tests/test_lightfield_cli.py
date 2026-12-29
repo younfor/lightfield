@@ -1,0 +1,153 @@
+"""Unit & real native Swift E2E tests for standalone Lightfield CLI and sanitizer."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from lib import lightfield, preview
+
+CLI_PATH = REPO_ROOT / 'skills' / 'lightfield' / 'scripts' / 'lightfield-cli'
+SKILL_MD = REPO_ROOT / 'skills' / 'lightfield' / 'SKILL.md'
+
+
+def _run_cli(*args: str, stdin_text: str | None = None, timeout: float = 30.0) -> tuple[int, dict]:
+    res = subprocess.run(
+        [str(CLI_PATH), *args],
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    lines = (res.stdout or '').strip().splitlines()
+    payload = json.loads(lines[-1]) if lines else {'ok': False, 'stderr': res.stderr}
+    return res.returncode, payload
+
+
+class TestLightfieldSanitizer(unittest.TestCase):
+    def test_valid_render_fields_and_preview(self):
+        out = preview.build_preview_payload()
+        self.assertIn('lightfield', out)
+        lf = out['lightfield']
+        self.assertEqual(lf['width'], 850)
+        self.assertEqual(lf['height'], 354)
+        self.assertIn('Lightfield 让回答<br>直接在桌面成形。', lf['html'])
+
+    def test_standalone_sanitizer_accepts_static_html_svg(self):
+        html = (
+            "<div style='height:200px;background:#0c2636;color:#fff;padding:24px'>"
+            "<h2>Hello</h2><svg width='100' height='40'><circle cx='20' cy='20' r='10' fill='#8ee5d4'/></svg></div>"
+        )
+        res = lightfield.sanitize_standalone(html, width=480, height=200)
+        self.assertIn('lightfield', res)
+        self.assertEqual(res['lightfield']['plain'], 'Hello')
+
+    def test_sanitizer_blocks_scripts_events_and_external_refs(self):
+        bad_cases = [
+            "<div onclick='alert(1)'>hi</div>",
+            "<script>alert(1)</script><div>hi</div>",
+            "<a href='https://example.com'>hi</a>",
+            "<img src='https://example.com/a.png'><div>hi</div>",
+            "<div style='background:url(https://evil.test/x)'>hi</div>",
+            "<div style='background:data:image/png;base64,AAA'>hi</div>",
+        ]
+        for bad in bad_cases:
+            self.assertEqual(lightfield.sanitize_standalone(bad, width=480, height=200), {}, bad)
+
+    def test_sanitizer_enforces_bounds(self):
+        html = "<div>Hello</div>"
+        self.assertEqual(lightfield.sanitize_standalone(html, width=100, height=200), {})
+        self.assertEqual(lightfield.sanitize_standalone(html, width=1400, height=200), {})
+        self.assertEqual(lightfield.sanitize_standalone(html, width=480, height=50), {})
+        self.assertEqual(lightfield.sanitize_standalone(html, width=480, height=900), {})
+
+
+class TestStandaloneLightfieldE2E(unittest.TestCase):
+    def test_packaging_files(self):
+        self.assertTrue(SKILL_MD.is_file())
+        self.assertTrue(CLI_PATH.is_file())
+        self.assertTrue(os.access(CLI_PATH, os.X_OK))
+
+    def test_full_standalone_host_lifecycle(self):
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='lf-') as td:
+            sock = pathlib.Path(td) / 'overlay.sock'
+
+            rc, st0 = _run_cli('--socket', str(sock), 'status')
+            self.assertEqual(rc, 0)
+            self.assertEqual(st0['active_mode'], 'idle')
+
+            try:
+                # Pre-warm outline
+                rc, r_prep = _run_cli('--socket', str(sock), 'prepare', '--width', '640', '--height', '260')
+                self.assertEqual(rc, 0, r_prep)
+                self.assertTrue(r_prep['ok'])
+                self.assertEqual(stat.S_IMODE(sock.stat().st_mode), 0o600)
+
+                # Render custom HTML + SVG via stdin
+                html = (
+                    "<div style='height:260px;padding:28px 34px;border-radius:20px;background:#0d2d3d;color:#fff'>"
+                    "<div style='font-size:24px;font-weight:600'>{{answer}}</div>"
+                    "<svg width='300' height='60' viewBox='0 0 300 60'>"
+                    "<rect x='0' y='15' width='120' height='30' rx='8' fill='#1c6578'/>"
+                    "</svg></div>"
+                )
+                rc, r_lf = _run_cli(
+                    '--socket', str(sock),
+                    'render', '--width', '640', '--height', '260', '--duration', '3',
+                    '--plain', '独立 Lightfield 渲染成功', '--stdin',
+                    stdin_text=html,
+                )
+                self.assertEqual(rc, 0, r_lf)
+                self.assertTrue(r_lf['ok'])
+                self.assertEqual(r_lf['mode'], 'standalone')
+
+                # Reject unsafe HTML cleanly
+                rc, r_bad = _run_cli(
+                    '--socket', str(sock),
+                    'render', '<script>alert(1)</script><div>bad</div>',
+                )
+                self.assertNotEqual(rc, 0)
+                self.assertFalse(r_bad['ok'])
+
+                # Built-in koi preview
+                rc, r_prev = _run_cli('--socket', str(sock), 'render', '--preview', '--duration', '3')
+                self.assertEqual(rc, 0, r_prev)
+                self.assertTrue(r_prev['ok'])
+
+                # Dismiss Lightfield
+                rc, r_dis = _run_cli('--socket', str(sock), 'render', '--dismiss')
+                self.assertEqual(rc, 0, r_dis)
+
+                # Markdown card + note + toast + clear
+                rc, r_card = _run_cli('--socket', str(sock), 'card', '--title', 'LF', '--duration', '2', '### OK\\n- `1`')
+                self.assertEqual(rc, 0, r_card)
+
+                rc, r_note = _run_cli('--socket', str(sock), 'note', '--preview', '# Memo')
+                self.assertEqual(rc, 0, r_note)
+                self.assertTrue(r_note['preview'])
+
+                rc, r_toast = _run_cli('--socket', str(sock), 'toast', '--duration', '2', '完成：**ok**')
+                self.assertEqual(rc, 0, r_toast)
+
+                rc, r_clr = _run_cli('--socket', str(sock), 'clear', '--all', '--instant')
+                self.assertEqual(rc, 0, r_clr)
+            finally:
+                rc, r_quit = _run_cli('--socket', str(sock), 'quit')
+                self.assertEqual(rc, 0, r_quit)
+                deadline = time.monotonic() + 3.0
+                while sock.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(sock.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
