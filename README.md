@@ -23,7 +23,7 @@ cd lightfield
 
 ### 文字选择和交互
 
-拖顶栏移动，直接拖选 HTML 正文或 SVG 文字。⌘C 复制选区，⌘K 引用追问。原生折叠和单击全选无需页面脚本。
+顶栏贴合画布，纯色卡片直接沿用底色，渐变画面复用首帧采样。拖顶栏移动，直接拖选 HTML 正文或 SVG 文字。⌘C 复制选区，⌘K 引用追问。原生折叠和单击全选无需页面脚本。
 
 ```html
 <details><summary>展开运行命令</summary><code data-lf-select>swift --version</code></details>
