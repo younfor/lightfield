@@ -37,8 +37,17 @@ card.onDisplay = { _ in
     let page = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
     let status = card.footer.subviews.compactMap { $0 as? NSTextField }.first!
     check(!card.countdownText.isEmpty, "countdown before reply")
-    clickReply()
-    check(card.countdownText.isEmpty && status.isHidden, "no floating timer while editing")
+    let input = card.footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
+    check(!input.isHiddenOrHasHiddenAncestor && !card.editingReply, "default composer without focus")
+    let point = input.convert(NSPoint(x: 20, y: input.bounds.midY), to: nil)
+    func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: card.window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    app.postEvent(mouse(.leftMouseUp), atStart: true)
+    card.window.sendEvent(mouse(.leftMouseDown))
+    check(card.countdownText.isEmpty && !status.isHidden, "timer pauses while editing")
     check(card.editingReply, "immediate keyboard focus")
     card.closeReplyBar()
     after(0.15) {
@@ -60,7 +69,7 @@ card.onDisplay = { _ in
                 editor.insertText("测试", replacementRange: current)
                 typeKey("\r", 36)
                 after(0.12) {
-                    check(sends == 1 && !card.editingReply, "one submission")
+                    check(sends == 1 && !card.editingReply && !input.isHiddenOrHasHiddenAncestor, "one submission")
                     check(!status.isHidden && status.stringValue.contains("正在发送") &&
                           card.footer.frame.maxY == page.frame.minY && card.countdownText.isEmpty,
                           "sent feedback remains inside attached footer")
@@ -68,7 +77,7 @@ card.onDisplay = { _ in
                     after(0.12) {
                         typeKey("\u{1b}", 53)
                         after(0.12) {
-                            check(card.active && !card.editingReply && sends == 1, "escape")
+                            check(card.active && !card.editingReply && sends == 1 && !input.isHiddenOrHasHiddenAncestor, "escape")
                             card.dismiss()
                             print("PASS focus, rapid close, selection, input, composition, return, escape")
                             exit(0)

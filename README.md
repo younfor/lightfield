@@ -19,7 +19,7 @@ cd lightfield
 - `~/.local/bin/lightfield-cli`
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
-图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在渲染耗时旁显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。打开画布追问时会取消自动关闭。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
+图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在渲染耗时旁显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。图文卡默认显示追问框，渲染耗时在上方单独一行。弹出时不抢焦点，点输入框或按 ⌘K 开始追问才取消倒计时。按 Esc 退出编辑，输入框仍然可见。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
 
 ## 不启动 SkyDive 也能追问
 
