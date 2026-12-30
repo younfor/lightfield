@@ -8,15 +8,23 @@ enum TurnLayout {
       parent.append(el);
       return el;
     };
-    const inline = (parent, text) => {
-      const pattern = /(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g;
-      for (const part of text.split(pattern)) {
-        if (part.length > 2 && part.startsWith('\x60') && part.endsWith('\x60'))
-          make(parent,'code',part.slice(1,-1));
-        else if (part.length > 4 && part.startsWith('**') && part.endsWith('**'))
-          make(parent,'strong',part.slice(2,-2));
-        else parent.append(part);
+    const inline = (parent, text, bold = true) => {
+      // Keep code inside emphasis legible. File references are selectable
+      // labels with the full target on hover, never navigable links.
+      const pattern = /\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((file:\/\/[^)\n]+)\)/g;
+      let cursor = 0;
+      for (const m of text.matchAll(pattern)) {
+        parent.append(text.slice(cursor,m.index));
+        if (m[1]) make(parent,'code',m[1]);
+        else if (m[2] && bold) inline(make(parent,'strong'),m[2],false);
+        else if (m[3]) {
+          const file = make(parent,'code',m[3]);
+          file.title = m[4];
+          file.setAttribute('data-lf-select','');
+        } else parent.append(m[0]);
+        cursor = m.index + m[0].length;
       }
+      parent.append(text.slice(cursor));
     };
     let thread = globalThis.__lfThread;
     if (!(thread instanceof HTMLElement) || thread.parentNode !== document.body) {
@@ -27,9 +35,9 @@ enum TurnLayout {
         '.lf-thread summary{display:flex;align-items:baseline;gap:10px;padding:12px 0;font-size:14px;list-style:none}',
         '.lf-thread summary::-webkit-details-marker{display:none}',
         '.lf-thread summary::after{content:"＋";margin-left:auto;color:var(--accent)}',
-        '.lf-thread details[open] summary::after{content:"−"}',
+        '.lf-thread details[open]>summary::after{content:"−"}',
         '.lf-thread summary span{color:var(--accent);font:600 12px ui-monospace,Menlo}',
-        '.lf-thread details:not([open]) summary b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.75}',
+        '.lf-thread details:not([open])>summary b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.75}',
         '.lf-thread article{padding:0 0 16px}',
         '.lf-thread p,.lf-thread h3{margin:0 0 6px}',
         '.lf-thread h3{font-size:17px;line-height:1.45;margin-top:10px}',
@@ -43,6 +51,22 @@ enum TurnLayout {
         '.lf-thread td,.lf-thread th{text-align:left;padding:7px 11px;min-width:70px;max-width:34em}',
         '.lf-thread th{background:var(--wash);font-size:12px}',
         '.lf-thread td{border-top:1px solid var(--line)}',
+        '.lf-thread .lf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}',
+        '@media(max-width:570px){.lf-thread .lf-grid{grid-template-columns:minmax(0,1fr)}}',
+        '.lf-thread .lf-tile{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--wash);padding:13px 15px 10px}',
+        '.lf-thread .lf-tile:has(details[open]){border-color:var(--tone)}',
+        '.lf-thread .lf-step{padding:0;border:0}',
+        '.lf-thread .lf-step>summary{display:block;padding:0;border-radius:6px;line-height:1.5;font-size:15px;font-weight:600}',
+        '.lf-thread .lf-step>summary::after{display:none}',
+        '.lf-thread .lf-step>summary>small{color:var(--tone);display:flex;align-items:center;gap:6px;margin-bottom:7px;font:600 12px Menlo}',
+        '.lf-thread .lf-step>summary>small::before{content:"";width:15px;height:3px;border-radius:2px;background:currentColor}',
+        '.lf-thread .lf-step>summary>small::after{content:"展开 ＋";margin-left:auto;font:500 12px -apple-system,PingFang SC}',
+        '.lf-thread .lf-step[open]>summary>small::after{content:"收起 −"}',
+        '.lf-thread .lf-step>summary>em{font:13px/1.6 -apple-system,PingFang SC;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:6px}',
+        '.lf-thread .lf-step[open]>summary>em{display:none}',
+        '.lf-thread .lf-detail{font-size:14px;padding-top:9px}',
+        '.lf-thread .lf-tile>span[data-lf-ask]{align-self:flex-start;margin-top:auto;border:0;background:none;padding:10px 0 0;font-size:12px;color:var(--tone)}',
+        '.lf-thread .lf-tile>span[data-lf-ask]:hover{text-decoration:underline}',
         '.lf-thread td i{display:block;height:3px;background:var(--accent);border-radius:3px;margin-top:4px}'
       ].join('\n');
       thread = make(document.body,'section');
@@ -88,9 +112,57 @@ enum TurnLayout {
         });
       }
     };
+    // Numbered proposals with explanatory bullets are a group. Standalone
+    // steps, fenced code, tables and surrounding paragraphs stay in order.
+    const proposal = /^(\d{1,3})[.)、]\s+(.{1,140})$/;
+    const plansAt = start => {
+      let i = start;
+      const entries = [];
+      while (i < lines.length) {
+        const m = proposal.exec(lines[i]);
+        if (!m) break;
+        const parts = [];
+        for (i++; i<lines.length; i++) {
+          const line = lines[i];
+          if (!line.trim()) continue;
+          if (/^\s*(?:\x60{3}|#|\|)/.test(line)) break;
+          if (!/^(?:\s+|[-*•]\s+)/.test(line)) break;
+          parts.push(line.trim().replace(/^[-*•]\s+/, ''));
+        }
+        entries.push({num:m[1],title:m[2],parts});
+      }
+      if (entries.length < 2 || !entries.every(entry=>entry.parts.length)) return start;
+      const grid = make(body,'section');
+      grid.className = 'lf-grid';
+      const colors = dark ? ['#91c3ff','#7ce5cd','#d0b7ff','#f7cf94'] : ['#205d9e','#006b60','#65449e','#925115'];
+      globalThis.__lfTopics ??= new WeakMap();
+      for (const [idx,entry] of entries.entries()) {
+        const tile = make(grid,'section');
+        tile.className = 'lf-tile';
+        tile.style.setProperty('--tone',colors[idx%colors.length]);
+        const fold = make(tile,'details');
+        fold.className = 'lf-step';
+        const label = make(fold,'summary');
+        make(label,'small',entry.num.padStart(2,'0'));
+        const title = make(label,'div');
+        inline(title,entry.title);
+        const detail = make(fold,'section');
+        detail.className = 'lf-detail';
+        for (const part of entry.parts) inline(make(detail,'p'),part);
+        make(label,'em',detail.firstChild.textContent);
+        const ask = make(tile,'span','追问此项');
+        ask.setAttribute('data-lf-ask','');
+        globalThis.__lfTopics.set(ask,title);
+      }
+      return i;
+    };
     let list = null;
     for (let i=0; i<lines.length; i++) {
       const line = lines[i];
+      if (!list && proposal.test(line)) {
+        const next = plansAt(i);
+        if (next>i) { i=next-1; continue; }
+      }
       const item = /^(\d+[.)、]|[-*•])\s+(.+)$/.exec(line);
       if (item) {
         const tag = /^\d/.test(item[1]) ? 'ol' : 'ul';

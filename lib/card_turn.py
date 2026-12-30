@@ -13,9 +13,10 @@ from urllib.parse import quote
 # The optional format request travels with this turn, never via a second model.
 VISUAL_HINT = (
     '\n\n[Lightfield 本轮展示偏好] 保留用户要求，先写可独立阅读的简短结论。'
-    '适合图解时，另起一行用一段 ```lightfield 围栏放本轮新设计的图文，'
+    '解释、方案和比较请按本轮内容现场设计图解，另起一行用一段 ```lightfield 围栏放本轮新设计的图文，'
     '围栏独占行，正文用严格闭合的 XHTML 片段和内联 SVG，单根 div，宽度自适应，'
-    '内联 style，按问题选择构图和配色。只用文字、几何图形，不用脚本、图片、外链或表单。'
+    '内联 style。沿用首屏视觉风格，方案用并列重点和可展开详情，过程画路径，比较用同尺度图。'
+    '可用 details/summary 或 <span data-lf-ask="">具体问题</span> 供追问。不要假按钮、脚本、图片、外链或表单。'
     '不调用发卡工具，不另开窗口。简单确认、只要文字或指定格式时省略图文。'
 )
 _VISUAL = re.compile(r'^\x60{3}lightfield[ \t]*\r?\n(.*?)^\x60{3}[ \t]*\r?$', re.M | re.S)
@@ -35,6 +36,9 @@ def _node(el, depth=0, in_svg=False):
         raise ValueError()
     attrs = {}
     for key, value in el.attrib.items():
+        if key == 'data-lf-ask' and tag == 'span' and not svg and not len(el):
+            attrs[key] = ''
+            continue
         if key != 'style' and not (svg and key in _DRAW):
             raise ValueError()
         if re.search(r'url\s*\(|@|\\|/\*|javascript:|data:|[{}]|!important', value, re.I):

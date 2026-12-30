@@ -51,7 +51,7 @@ final class LightfieldWebView: WKWebView {
     var onSideAsk: (() -> Void)?
     var onMinimize: (() -> Void)?
     var onDismiss: (() -> Void)?
-    var onSuggestion: ((String) -> Void)?
+    var onSuggestion: ((String, String) -> Void)?
     private var press: NSPoint?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -77,14 +77,15 @@ final class LightfieldWebView: WKWebView {
         let js = """
         const chip = document.elementFromPoint(x,y)?.closest('span[data-lf-ask]');
         if (!chip || chip.childElementCount || !getSelection().isCollapsed) return '';
-        return chip.innerText.trim();
+        const topic = globalThis.__lfTopics?.get(chip);
+        return [chip.innerText.trim(), topic?.innerText.trim() || ''];
         """
         callAsyncJavaScript(js, arguments: ["x":pt.x/pageZoom, "y":(isFlipped ? pt.y : bounds.height-pt.y)/pageZoom],
                             in: nil, in: .defaultClient) { [weak self] result in
-            guard case .success(let value) = result, let text = value as? String,
-                  !text.isEmpty, text.count <= 80,
-                  text.rangeOfCharacter(from: .controlCharacters) == nil else { return }
-            self?.onSuggestion?(text)
+            guard case .success(let value) = result, let pair = value as? [String], pair.count == 2,
+                  !pair[0].isEmpty, pair[0].count <= 80,
+                  pair[0].rangeOfCharacter(from: .controlCharacters) == nil else { return }
+            self?.onSuggestion?(pair[0], pair[1])
         }
     }
 
@@ -182,7 +183,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private let replyBar = NSView()
     let visualButton = NSButton()
-    private(set) var visualTurns = false
+    private(set) var visualTurns = true
     @objc private func toggleVisualTurns() {
         visualTurns.toggle()
         holdForConversation()
@@ -856,7 +857,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         phasePopover.close()
         sourceName = ""
         sourceID = ""
-        visualTurns = false
+        visualTurns = true
         pendingStatus = nil
         heldForConversation = false
         turnStatus = nil
@@ -1060,24 +1061,27 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         </style>
         <body>\(html)</body></html>
         """
-        if html.localizedCaseInsensitiveContains("data-lf-ask") {
-            page.onSuggestion = { [weak self, weak page] text in
-                guard let self, let page, self.web === page, self.presented, !self.minimized else { return }
-                let editor = self.replyInput.currentEditor() as? NSTextView
-                guard editor?.hasMarkedText() != true else { return }
-                let draft = editor?.string ?? self.replyInput.stringValue
-                // Preserve hand-edited drafts, including text left after Escape.
-                guard draft.isEmpty || draft == self.suggestedDraft else {
-                    self.openReplyBar(quote: self.activeQuote)
-                    return
-                }
-                self.suggestedDraft = text
-                self.replyInput.stringValue = text
+        // Rich replies can add suggestions even when the opening page had none.
+        page.onSuggestion = { [weak self, weak page] text, topic in
+            guard let self, let page, self.web === page, self.presented, !self.minimized else { return }
+            let editor = self.replyInput.currentEditor() as? NSTextView
+            guard editor?.hasMarkedText() != true else { return }
+            if !topic.isEmpty {
+                self.openReplyBar(quote: topic)
+                return
+            }
+            let draft = editor?.string ?? self.replyInput.stringValue
+            // Preserve hand-edited drafts, including text left after Escape.
+            guard draft.isEmpty || draft == self.suggestedDraft else {
                 self.openReplyBar(quote: self.activeQuote)
-                if let field = self.replyInput.currentEditor() {
-                    field.string = text
-                    field.selectedRange = NSRange(location: field.string.utf16.count, length: 0)
-                }
+                return
+            }
+            self.suggestedDraft = text
+            self.replyInput.stringValue = text
+            self.openReplyBar(quote: self.activeQuote)
+            if let field = self.replyInput.currentEditor() {
+                field.string = text
+                field.selectedRange = NSRange(location: field.string.utf16.count, length: 0)
             }
         }
         page.loadHTMLString(doc, baseURL: nil)

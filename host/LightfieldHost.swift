@@ -262,6 +262,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "compactCanvas": true,
                 "livingReplies": true,
                 "visualTurnsAvailable": true,
+                "styledFollowups": true,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,
