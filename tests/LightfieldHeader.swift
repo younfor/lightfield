@@ -61,6 +61,8 @@ card.onDisplay = { _ in
         check(!composer.isHidden && footer.bounds.contains(composer.frame), "composer inside footer")
         check(label.isHidden || label.frame.minY >= composer.frame.maxY, "status above composer")
         check(composer.bounds.contains(input.frame), "input bounds")
+        check(composer.bounds.contains(card.visualButton.frame) &&
+              !input.frame.intersects(card.visualButton.frame), "visual mode fits")
         check(!footer.isHidden && footer.frame.minY == 0, "footer visible")
         check(footer.frame.maxY == page.frame.minY && footer.frame.minX == page.frame.minX &&
               footer.frame.width == page.frame.width && footer.frame.width == root.bounds.width, "footer flush")

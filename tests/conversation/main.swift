@@ -23,6 +23,9 @@ card.onDisplay = { _ in
     check(!chat.listening && !chat.isOpen, "passive presentation")
     check(!card.voiceButton.isHidden && card.voiceButton.frame.maxX < card.replyButton.frame.minX, "voice button")
     let original = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
+    check(!card.visualTurns, "opt in per card")
+    card.visualButton.performClick(nil)
+    check(card.visualTurns && !chat.isOpen, "toggle without sending or listening")
     card.voiceButton.performClick(nil)
     check(chat.isOpen && chat.listening, "explicit start")
     chat.testVoice.receive("第", final: false)
@@ -37,6 +40,15 @@ card.onDisplay = { _ in
             check(chat.testTranscript.contains("答复二"), "bound second turn")
             check(card.currentCardText.contains("答复一") && card.currentCardText.contains("答复二"),
                   "voice replies rendered in card")
+            original.evaluateJavaScript("""
+            (()=>{const turns=document.querySelectorAll('.lf-thread>details');
+            return turns.length===2 && !turns[0].open && turns[0].querySelector('svg rect')!==null &&
+              turns[1].open && turns[1].innerText.includes('新构图')})()
+            """) { value, _ in
+                check(value as? Bool == true,"two distinct visual answers in one page")
+            }
+            card.visualButton.performClick(nil)
+            check(!card.visualTurns, "plain mode restored")
             chat.testVoice.receive("不能发送", final: false)
             let end = chat.window.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "结束对话" }
             end?.performClick(nil)
