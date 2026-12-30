@@ -10,8 +10,20 @@ let chat = CardConversation()
 let suite = "Lightfield.Test." + UUID().uuidString
 chat.preferences = UserDefaults(suiteName: suite)
 let link = "codex://threads/12345678-1234-1234-1234-123456789abc"
+let thread = String(link.suffix(36))
+for url in ["claude://code/continue?session=local_" + thread, "claude://claude.ai/chat/" + thread] {
+    check(CardOrigin(source:[:], link:url)?.url?.absoluteString == url, "Claude original session")
+}
+for url in ["claude://code/continue?session=last","claude://code/new","antigravity://open?prompt=bad"] {
+    check(CardOrigin(source:[:], link:url) == nil, "reject non-session link")
+}
+let agy = CardOrigin(source:[:], link:nil, native:["kind":"app","client":"antigravity","session":thread])
+check(agy?.name == "Antigravity" && agy?.url == nil, "native Antigravity target")
+check(CardOrigin.matches("conversation-" + thread, id:thread), "exact conversation control")
+check(!CardOrigin.matches("close-" + thread, id:thread), "never press an unrelated control")
+check(CardOrigin(source:[:], link:nil, native:["kind":"app","client":"other"]) == nil, "unknown bundle")
 let local = CardOrigin(source: ["id":"t2", "createdAt":57, "port":43181], link:nil)
-check(local?.url.absoluteString == "http://127.0.0.1:43181/#session=t2&createdAt=57", "local identity")
+check(local?.url?.absoluteString == "http://127.0.0.1:43181/#session=t2&createdAt=57", "local identity")
 check(CardOrigin(source:["id":"t2"], link:nil) == nil, "no guesses")
 for url in ["javascript:alert(1)", "file:///tmp", "codex://threads/new", link + "?q=bad", "https://a:b@example.org"] {
     check(CardOrigin(source:[:], link:url) == nil, "untrusted jump")

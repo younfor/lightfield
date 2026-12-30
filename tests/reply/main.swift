@@ -1,5 +1,5 @@
 // From the repo root, run on a Mac with an active desktop:
-// dir=$(mktemp -d) && swiftc tests/reply/main.swift host/{PanelCore,TurnLayout,Lightfield}.swift -o "$dir/reply" && "$dir/reply"
+// dir=$(mktemp -d) && swiftc tests/reply/main.swift host/{PanelCore,TurnLayout,CardOrigin,Lightfield}.swift -o "$dir/reply" && "$dir/reply"
 import AppKit
 import WebKit
 

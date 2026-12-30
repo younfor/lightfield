@@ -17,7 +17,7 @@ cd lightfield
 
 安装后自动配置：
 - `~/.local/bin/lightfield-cli`
-- `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
+- `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield`、`~/.codex/skills/lightfield` 和 Antigravity 共用的 `~/.gemini/config/skills/lightfield`）
 
 图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在输入框上方显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。图文卡默认显示追问框，已知来源时显示会话名或编号。省略 `render --height` 时从 100 像素起按内容增高。弹出时不抢焦点，点输入框或按 ⌘K 开始追问才取消倒计时。按 Esc 退出编辑，输入框仍然可见。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
 
@@ -29,7 +29,14 @@ cd lightfield
 
 图文卡点顶栏麦克风即可在原卡听写，Markdown 卡点「语音对话」。默认关闭。首次成功开启后，本机会记住开关，新卡在权限有效时自动开始，中文听写停顿后自动发送到 SuperA。收起或关闭卡片只停本次收音。再次点麦克风，或在语音面板暂停听写、结束对话，即可关闭后续自动听写。试映不自动收音。
 
-点「回到原会话」箭头可回到发卡来源。SuperA 需传会话 ID 和创建时间，通过本机网页定位，需支持会话链接的 SuperA 版本。独立 Codex 发卡时自动使用 `CODEX_THREAD_ID`。其他应用在子命令前传 `--source-url https://example.org/chat/42` 或设置 `LIGHTFIELD_SOURCE_URL`。只使用可信的原会话链接，勿附带凭据。跳转和追问独立，外部链接不会收到语音或追问。
+顶栏箭头按发卡来源跳转。追问和听写仍走 SuperA，跳转不会投递文字，也不会改写追问目标。
+
+- SuperA 内的会话以 ID 和创建时间为准，通过本机网页打开。嵌在 SuperA 内的 CLI 优先回到相应任务。
+- Codex App 使用 `CODEX_THREAD_ID`。Claude Code 桌面会话使用可信的 `local_` 标识，云端会话支持 Claude 会话链接。普通 CLI UUID 不会被拼成桌面 ID。
+- Codex CLI、Claude Code CLI 和 Antigravity CLI 在 macOS Terminal 或 iTerm2 中优先返回原标签页。首次使用可能需要允许自动化。只选择仍持有原终端的进程，不另开窗口、不执行恢复命令。tmux、screen、远程和后台模式无法保证定位标签页。
+- Antigravity App 优先使用发卡方显式提供的 HTTPS 会话链接。只有会话 ID 时，尝试在已授权的辅助功能中匹配原会话控件。没有精确匹配则只激活应用，并提示未定位。Claude 桌面会话缺少链接时也可使用这一方式。
+
+需要显式指定时，在子命令前加 `--source-url`，支持 HTTPS、`codex://threads/<UUID>`、`claude://claude.ai/chat/<UUID>` 和 `claude://code/continue?session=local_<ID>`。也可由发卡程序设置 `LIGHTFIELD_SOURCE_URL`。只用发卡环境确认的原链接，不猜测 ID，不携带凭据，不从回答正文提取链接。
 
 请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
 

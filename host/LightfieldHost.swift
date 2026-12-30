@@ -5,7 +5,7 @@
 // Build with:
 //   swiftc -O -framework AppKit -framework QuartzCore -framework WebKit \
 //     LightfieldHost.swift PanelCore.swift MarkdownRenderer.swift \
-//     OverlayCanvas.swift NotesWindow.swift Captions.swift TurnLayout.swift Lightfield.swift \
+//     OverlayCanvas.swift NotesWindow.swift Captions.swift TurnLayout.swift CardOrigin.swift Lightfield.swift \
 //     -o lightfield-host
 import AppKit
 import Darwin
@@ -66,9 +66,13 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
 
     @objc private func jumpToMarkdown() {
         guard overlay.isVisible, let origin = markdownOrigin else { return }
-        if NSWorkspace.shared.open(origin.url) {
-            markdownChat.close()
-        } else { markdownJump.toolTip = "无法打开原会话" }
+        origin.open { [weak self] error in
+            guard let self, self.markdownOrigin === origin else { return }
+            if let error {
+                self.markdownJump.toolTip = error
+                self.markdownChat.jumpButton.toolTip = error
+            } else { self.markdownChat.close() }
+        }
     }
 
     private func canvasVoice(automatic: Bool) {
@@ -94,7 +98,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         guard let id = overlay.items.last?["id"] as? String, let frame = overlay.itemHitRects[id] else { return }
         let source = obj["superaSource"] as? [String: Any] ?? [:]
         markdownChat.bind(source)
-        markdownOrigin = CardOrigin(source: source, link: obj["sourceURL"] as? String)
+        markdownOrigin = CardOrigin(source: source, link: obj["sourceURL"] as? String,
+                                    native: obj["nativeOrigin"] as? [String: Any])
         markdownJump.isHidden = markdownOrigin == nil
         markdownJump.toolTip = markdownOrigin?.hint
         markdownChat.jumpButton.isHidden = markdownOrigin == nil
@@ -299,6 +304,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "visualTurnsAvailable": true,
                 "styledFollowups": true,
                 "cardOriginNavigation": true,
+                "multiClientOrigins": true,
+                "canvasJumpAvailable": lightfield.jumpAvailable,
                 "voiceEnabled": canvasChat.voiceEnabled,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
@@ -342,6 +349,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             if let lf = obj["lightfield"] as? [String: Any] {
                 for (k, v) in lf { data[k] = v }
             }
+            data["nativeOrigin"] = obj["nativeOrigin"] as? [String: Any]
             data["sourceURL"] = obj["sourceURL"] as? String
             let preview = (obj["preview"] as? Bool) == true || slow
             lightfield.onPresented = { [weak self] in

@@ -1,48 +1,6 @@
 import AppKit
 import WebKit
 
-/// Navigation belongs to the issuer. The reply bridge may later bind a
-/// different session. Never let rendered HTML or a reply change this link.
-struct CardOrigin {
-    let url: URL
-    let name: String
-    var hint: String { "回到原会话 · " + name }
-
-    init?(source: [String: Any], link: String?) {
-        if let link, !link.isEmpty {
-            guard link.utf8.count <= 2048, !link.contains("\\"),
-                  link.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
-                  let url = URL(string: link), let host = url.host, !host.isEmpty,
-                  url.user == nil, url.password == nil else { return nil }
-            if url.scheme == "codex", host == "threads",
-               let id = UUID(uuidString: String(url.path.dropFirst())),
-               link.lowercased() == "codex://threads/" + id.uuidString.lowercased() {
-                name = "Codex"
-            } else if url.scheme == "https", link.hasPrefix("https://") {
-                name = host
-            } else { return nil }
-            self.url = url
-            return
-        }
-        guard let id = source["id"] as? String, id.utf8.count <= 128,
-              id.range(of: "^t[0-9a-z]+$", options: .regularExpression) != nil,
-              let created = source["createdAt"] as? Int, created > 0,
-              let port = (source["port"] ?? 43180) as? Int, (1...65535).contains(port) else { return nil }
-        var target = URLComponents()
-        target.scheme = "http"
-        target.host = "127.0.0.1"
-        target.port = port
-        target.path = "/"
-        var fragment = URLComponents()
-        fragment.queryItems = [URLQueryItem(name: "session", value: id),
-                               URLQueryItem(name: "createdAt", value: String(created))]
-        target.percentEncodedFragment = fragment.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = target.url else { return nil }
-        self.url = url
-        name = "SuperA"
-    }
-}
-
 class LightfieldSurface: NSView {
     override func makeBackingLayer() -> CALayer {
         let layer = CAGradientLayer()
@@ -204,13 +162,19 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     let phaseButton = NSButton()
     let originButton = NSButton()
     private var issuer: CardOrigin?
+    var jumpAvailable: Bool { issuer != nil && !originButton.isHidden }
     var openOrigin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     private var voiceStatus: String?
 
     @objc private func jumpToOrigin() {
         guard let issuer else { return }
-        if openOrigin(issuer.url) { minimize() }
-        else { setTurnStatus("无法打开原会话 · " + issuer.name) }
+        let current = generation
+        originButton.isEnabled = false
+        issuer.open(using: openOrigin) { [weak self] error in
+            guard let self, self.generation == current else { return }
+            self.originButton.isEnabled = true
+            if let error { self.setTurnStatus(error) } else { self.minimize() }
+        }
     }
 
     func showVoice(_ active: Bool, _ partial: String) {
@@ -780,7 +744,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func updateReplyPlaceholder() {
         let hint = activeQuote.isEmpty
-            ? (sourceName.isEmpty ? "继续追问…" : "追问 " + String(sourceName.prefix(16)) + "…")
+            ? (sourceName.isEmpty ? (issuer == nil ? "继续追问…" : "通过 SuperA 追问…") : "追问 " + String(sourceName.prefix(16)) + "…")
             : "针对选中内容追问…"
         replyInput.placeholderAttributedString = NSAttributedString(
             string: hint,
@@ -1104,7 +1068,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard let page = web else { return false }
         preparing = false
         let source = data["origin"] as? [String: Any] ?? [:]
-        issuer = CardOrigin(source: source, link: data["sourceURL"] as? String)
+        issuer = CardOrigin(source: source, link: data["sourceURL"] as? String,
+                            native: data["nativeOrigin"] as? [String: Any])
+        originButton.isEnabled = true
         originButton.toolTip = issuer?.hint
         originButton.setAccessibilityLabel(issuer?.hint)
         showSource(source)
