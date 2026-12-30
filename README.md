@@ -19,7 +19,7 @@ cd lightfield
 - `~/.local/bin/lightfield-cli`
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
-画布底栏沿用正文底色，左侧显示渲染耗时，右侧显示「N 秒后关闭」。窄卡片可悬停查看完整耗时。追问时底栏切换为输入框，发送后原位显示状态。Markdown 卡片保留独立倒计时。最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
+图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在渲染耗时旁显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。打开画布追问时会取消自动关闭。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
 
 ## 不启动 SkyDive 也能追问
 
@@ -48,7 +48,7 @@ lightfield-cli render --preview --slow
 
 ### 2. 现场设计静态 HTML + 内联 SVG 直接上屏
 ```bash
-cat <<'HTML' | lightfield-cli render --width 720 --height 300 --duration 18 --plain "回答直接在桌面成形" --stdin
+cat <<'HTML' | lightfield-cli render --width 720 --height 300 --plain "回答直接在桌面成形" --stdin
 <div style='height:300px;padding:36px 44px;border-radius:28px;color:#f9f4de;background:radial-gradient(ellipse at 90% 0%,#147779,#0d3f4e 50%,#0c2636 90%);overflow:hidden'>
   <div style='color:#9fe2d2;letter-spacing:3px;font-size:13px'>LIGHTFIELD</div>
   <div style='font:600 34px/1.35 PingFang SC;margin-top:18px'>{{answer}}</div>
