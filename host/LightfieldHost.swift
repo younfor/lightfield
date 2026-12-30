@@ -26,21 +26,35 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     private let canvasChat = CardConversation()
     private let markdownChat = CardConversation()
     private let talkChip = Panel("Lightfield · 语音", size: NSSize(width: 118, height: 28))
+    private let markdownJump = NSButton()
+    private var markdownOrigin: CardOrigin?
     private var markdownText = ""
     private var markdownFrame = NSRect.zero
     private var presentation = 0
 
     private func setupConversation() {
+        let normal = NSHomeDirectory() + "/.local/state/lightfield/overlay.sock"
+        if socketPath == normal {
+            let preferences = UserDefaults(suiteName: "dev.younfor.lightfield.cards")
+            canvasChat.preferences = preferences
+            markdownChat.preferences = preferences
+        }
         let button = NSButton(title: "语音对话", target: self, action: #selector(talkToMarkdown))
         button.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)
         button.imagePosition = .imageLeading
-        button.toolTip = "点击后开始听写，停顿自动发送到 SuperA"
+        button.toolTip = "开启听写，停顿发到 SuperA，后续卡片也开启"
         button.bezelStyle = .rounded
         button.frame = talkChip.contentView!.bounds
         talkChip.contentView?.addSubview(button)
+        markdownJump.target = self
+        markdownJump.action = #selector(jumpToMarkdown)
+        markdownJump.image = NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "回到原会话")
+        markdownJump.frame = NSRect(x: 118, y: 0, width: 32, height: 28)
+        talkChip.contentView?.addSubview(markdownJump)
         talkChip.level = .popUpMenu
         overlay.onStateChange = { [weak self] in
             self?.markdownText = ""
+            self?.markdownOrigin = nil
             self?.talkChip.orderOut(nil)
             self?.markdownChat.close()
         }
@@ -50,31 +64,52 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openCanvasChat(voice: Bool) {
-        guard lightfield.active, !lightfield.minimized else { return }
-        markdownChat.close()
-        lightfield.holdForConversation()
-        canvasChat.open(parent: lightfield.window, anchor: lightfield.window.frame,
-                        text: lightfield.currentCardText, startVoice: voice)
+    @objc private func jumpToMarkdown() {
+        guard overlay.isVisible, let origin = markdownOrigin else { return }
+        if NSWorkspace.shared.open(origin.url) {
+            markdownChat.close()
+        } else { markdownJump.toolTip = "无法打开原会话" }
     }
 
-    @objc private func talkToMarkdown() {
+    private func canvasVoice(automatic: Bool) {
+        guard lightfield.active, !lightfield.minimized,
+              !automatic || canvasChat.canResume else { return }
+        if markdownChat.isOpen { markdownChat.close() }
+        lightfield.holdForConversation()
+        canvasChat.toggleInline(text: lightfield.currentCardText, automatic: automatic)
+    }
+
+    @objc private func talkToMarkdown() { markdownVoice(automatic: false) }
+
+    private func markdownVoice(automatic: Bool) {
         guard overlay.isVisible, !markdownText.isEmpty else { return }
-        canvasChat.close()
+        canvasChat.suspendVoice()
         talkChip.orderOut(nil)
         overlay.holdForConversation()
-        markdownChat.open(parent: overlay.window, anchor: markdownFrame, text: markdownText, startVoice: true)
+        markdownChat.open(parent: overlay.window, anchor: markdownFrame, text: markdownText,
+                          startVoice: true, automatic: automatic)
     }
 
     private func attachTalkChip(_ obj: [String: Any], text: String) {
         guard let id = overlay.items.last?["id"] as? String, let frame = overlay.itemHitRects[id] else { return }
-        markdownChat.bind(obj["superaSource"] as? [String: Any])
+        let source = obj["superaSource"] as? [String: Any] ?? [:]
+        markdownChat.bind(source)
+        markdownOrigin = CardOrigin(source: source, link: obj["sourceURL"] as? String)
+        markdownJump.isHidden = markdownOrigin == nil
+        markdownJump.toolTip = markdownOrigin?.hint
+        markdownChat.jumpButton.isHidden = markdownOrigin == nil
+        markdownChat.jumpButton.toolTip = markdownOrigin?.hint
+        markdownChat.jumpButton.target = self
+        markdownChat.jumpButton.action = #selector(jumpToMarkdown)
+        let width: CGFloat = markdownOrigin == nil ? 118 : 150
+        talkChip.setContentSize(NSSize(width: width, height: 28))
         markdownText = text
         markdownFrame = overlay.window.convertToScreen(frame)
         let area = overlay.window.screen?.visibleFrame ?? overlay.window.frame
-        talkChip.setFrameOrigin(NSPoint(x: max(area.minX, min(markdownFrame.minX, area.maxX - 118)),
+        talkChip.setFrameOrigin(NSPoint(x: max(area.minX, min(markdownFrame.minX, area.maxX - width)),
                                        y: min(area.maxY - 28, max(area.minY, markdownFrame.maxY + 2))))
         talkChip.orderFrontRegardless()
+        if markdownChat.canResume { markdownVoice(automatic: true) }
     }
 
     private var lastActivityAt: TimeInterval = ProcessInfo.processInfo.systemUptime
@@ -95,7 +130,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         captions.anchorMode = "top_right"
         notes.applyTheme(theme)
-        lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) }
+        lightfield.onVoice = { [weak self] in self?.canvasVoice(automatic: false) }
         lightfield.connectReplies(to: canvasChat)
         markdownChat.onAnswer = { [weak self] question, answer, _ in
             guard let self else { return }
@@ -263,6 +298,8 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "livingReplies": true,
                 "visualTurnsAvailable": true,
                 "styledFollowups": true,
+                "cardOriginNavigation": true,
+                "voiceEnabled": canvasChat.voiceEnabled,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,
@@ -304,6 +341,11 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             ]
             if let lf = obj["lightfield"] as? [String: Any] {
                 for (k, v) in lf { data[k] = v }
+            }
+            data["sourceURL"] = obj["sourceURL"] as? String
+            let preview = (obj["preview"] as? Bool) == true || slow
+            lightfield.onPresented = { [weak self] in
+                if !preview { self?.canvasVoice(automatic: true) }
             }
             data["origin"] = obj["superaSource"] as? [String: Any] ?? [:]
             let plain = (data["plain"] as? String) ?? ""

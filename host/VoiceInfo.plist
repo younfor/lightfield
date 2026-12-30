@@ -3,6 +3,6 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>studio.sevenworks.lightfield.host</string>
 <key>CFBundleName</key><string>Lightfield</string>
-<key>NSMicrophoneUsageDescription</key><string>仅在你点开卡片语音对话后收音，结束对话即停止。</string>
+<key>NSMicrophoneUsageDescription</key><string>开启后，后续卡片也会自动听写。点麦克风关闭，收起或关闭卡片会停止本次收音。</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>在本机把你的话转成文字，停顿后自动发送到 SuperA。</string>
 </dict></plist>

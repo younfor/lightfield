@@ -22,7 +22,9 @@ triggers:
 
 ## 不启动 SkyDive 也能追问
 
-独立画布的麦克风和 Markdown 卡片的「语音对话」都会打开本机对话面板。只在主动开启语音时申请麦克风和语音识别权限。中文听写在本机完成，停顿后发送文字，可持续多轮。也可以直接打字。点「暂停听写」停止收音，点「结束对话」或按 Esc 同时丢弃尚未发送的队列。已投递的消息仍保留在 SuperA 中。
+图文卡点顶栏麦克风即可在原卡听写，Markdown 卡点「语音对话」。默认关闭。首次成功开启后，本机会记住开关，新卡在权限有效时自动开始，中文听写停顿后自动发送到 SuperA。收起或关闭卡片只停本次收音。再次点麦克风，或在语音面板暂停听写、结束对话，即可关闭后续自动听写。试映不自动收音。
+
+点「回到原会话」箭头可回到发卡来源。SuperA 需传会话 ID 和创建时间，通过本机网页定位，需支持会话链接的 SuperA 版本。独立 Codex 发卡时自动使用 `CODEX_THREAD_ID`。其他应用在子命令前传 `--source-url https://example.org/chat/42` 或设置 `LIGHTFIELD_SOURCE_URL`。只使用可信的原会话链接，勿附带凭据。跳转和追问独立，外部链接不会收到语音或追问。
 
 请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
 
