@@ -35,6 +35,10 @@ card.onDisplay = { _ in
     check(label.toolTip?.contains("WebKit 排版") == true, "all phases available")
     check(!label.frame.intersects(timer.frame) && label.frame.midY == timer.frame.midY, "one row")
     check(footer.bounds.contains(label.frame) && footer.bounds.contains(timer.frame), "fields inside footer")
+    let input = footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
+    let composer = input.superview!
+    check(!card.editingReply && !input.isHiddenOrHasHiddenAncestor, "visible before first click")
+    check(input.placeholderAttributedString?.string == "继续追问…", "reply placeholder")
     let fills = (footer.layer as! CAGradientLayer).colors as! [CGColor]
     let bottom = NSColor(cgColor: fills.first!)!.usingColorSpace(.sRGB)!
     if index == 3 {
@@ -44,6 +48,9 @@ card.onDisplay = { _ in
     }
     check((label.textColor!.usingColorSpace(.sRGB)!.redComponent < 0.5) == (index == 1), "footer contrast")
     func verify() {
+        check(!composer.isHidden && footer.bounds.contains(composer.frame), "composer inside footer")
+        check(!label.isHidden && label.frame.minY >= composer.frame.maxY, "status above composer")
+        check(composer.bounds.contains(input.frame), "input bounds")
         check(!footer.isHidden && footer.frame.minY == 0, "footer visible")
         check(footer.frame.maxY == page.frame.minY && footer.frame.minX == page.frame.minX &&
               footer.frame.width == page.frame.width && footer.frame.width == root.bounds.width, "footer flush")
@@ -75,14 +82,14 @@ card.onDisplay = { _ in
     check(timer.isHidden && !label.isHidden, "no stale timer after restoring")
     verify()
     card.openReplyBar(quote:"")
-    check(label.isHidden && timer.isHidden && footer.frame.height == 38, "inline reply")
+    check(!label.isHidden && timer.isHidden && footer.frame.height == 76, "inline reply")
     verify()
     card.openReplyBar(quote:"引用")
-    check(footer.frame.height == 68, "inline quote")
+    check(footer.frame.height == 106, "inline quote")
     verify()
     card.closeReplyBar()
     verify()
-    check(!label.isHidden && footer.frame.height == 32, "restored footer")
+    check(!label.isHidden && footer.frame.height == 76, "restored footer")
     page.evaluateJavaScript("""
       (()=>{const el=document.body.firstElementChild;
       return Math.abs(el.getBoundingClientRect().bottom-innerHeight)<1 &&
