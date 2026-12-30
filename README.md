@@ -5,7 +5,7 @@
 - **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**展示无需麦克风、录屏权限或 API Key**，空闲 5 分钟自动退出。
 - **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；文字超出预设高度时自动增高，超过屏幕可用空间时在正文内滚动。正文为空或横向溢出时回退纯文本。
 - **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
-- **无缝接入 SkyDive**：支持交互画布的 [SkyDive](https://github.com/younfor/skydive) 在线时复用其浮层。旧版在线时，默认由独立宿主呈现画布，追问仍转发且不另外落盘。使用 `lightfield-cli status` 的 `canvas_mode` 查看画布路由。
+- **原会话追问**。画布和卡片由 Lightfield 独立显示。即使 SkyDive 在线，打字、引用和语音追问也直接送到 SuperA。图文回复追加在原卡内，Markdown 卡原位更新。
 
 ## 快速安装（CLI + Universal Agent Skill）
 
@@ -27,7 +27,7 @@ cd lightfield
 
 请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
 
-从 SuperA 发卡会带上会话身份。命令行发卡会在首次追问时尝试匹配发卡终端，也可在子命令前明确传入 `--supera-session t1 --supera-created-at <毫秒时间戳>`。原会话不可用或未匹配时，为该卡新建一个会话，首次附上最多 2000 字卡片正文作为参考。后续沿用同一会话。投递结果不明时暂停，避免自动重发。
+SuperA 发卡时传入会话身份。终端发卡时按进程父链和终端创建时间识别来源，不按标题或最近使用时间猜测。也可在子命令前传入 `--supera-session t1 --supera-created-at <毫秒时间戳>`。原会话不存在时，首次追问为这张卡新建会话，附上最多 2000 字原文，后续沿用。投递结果不明时停止，不自动重发。
 
 ### 文字选择和交互
 

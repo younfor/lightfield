@@ -61,7 +61,7 @@ card.onDisplay = { _ in
                 typeKey("\r", 36)
                 after(0.12) {
                     check(sends == 1 && !card.editingReply, "one submission")
-                    check(!status.isHidden && status.stringValue.contains("已发送") &&
+                    check(!status.isHidden && status.stringValue.contains("正在发送") &&
                           card.footer.frame.maxY == page.frame.minY && card.countdownText.isEmpty,
                           "sent feedback remains inside attached footer")
                     clickReply()

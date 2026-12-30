@@ -23,7 +23,6 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
     lazy var captions = Captions(anchor: anchor)
     private var serverFD: Int32 = -1
     private var acceptQueue = DispatchQueue(label: "com.lightfield.host.accept", qos: .userInteractive)
-    private var forwardReplyOnly = false
     private let canvasChat = CardConversation()
     private let markdownChat = CardConversation()
     private let talkChip = Panel("Lightfield · 语音", size: NSSize(width: 118, height: 28))
@@ -45,7 +44,6 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             self?.talkChip.orderOut(nil)
             self?.markdownChat.close()
         }
-        lightfield.onEndConversation = { [weak self] in self?.canvasChat.close() }
         markdownChat.onFinish = { [weak self] in
             guard let self, self.overlay.isVisible, !self.markdownText.isEmpty else { return }
             self.talkChip.orderFrontRegardless()
@@ -97,8 +95,11 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         captions.anchorMode = "top_right"
         notes.applyTheme(theme)
-        lightfield.onReply = { [weak self] mode, question, quote, cardText in
-            self?.handleLightfieldReply(mode: mode, question: question, quote: quote, cardText: cardText)
+        lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) }
+        lightfield.connectReplies(to: canvasChat)
+        markdownChat.onAnswer = { [weak self] question, answer in
+            guard let self else { return }
+            self.overlay.updateCard(question: question, answer: answer)
         }
         setupConversation()
         startUnixSocketServer()
@@ -113,83 +114,6 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         canvasChat.close()
         markdownChat.close()
         cleanupSocket()
-    }
-
-    private func handleLightfieldReply(mode: String, question: String, quote: String, cardText: String) {
-        if canvasChat.isOpen {
-            canvasChat.enqueue(question, quote: quote)
-            return
-        }
-        let entry: [String: Any] = [
-            "ts": Int(Date().timeIntervalSince1970),
-            "mode": mode,
-            "question": question,
-            "quote": quote,
-            "cardText": String(cardText.prefix(2000)),
-        ]
-        // A legacy SkyDive canvas never persisted the user’s selected text here.
-        if !forwardReplyOnly {
-            let logDir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/state/lightfield")
-            try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-            let logFile = logDir.appendingPathComponent("replies.jsonl")
-            if var line = try? JSONSerialization.data(withJSONObject: entry) {
-                line.append(UInt8(ascii: "\n"))
-                if FileManager.default.fileExists(atPath: logFile.path),
-                   let fh = try? FileHandle(forWritingTo: logFile) {
-                    fh.seekToEndOfFile()
-                    fh.write(line)
-                    try? fh.close()
-                } else {
-                    try? line.write(to: logFile)
-                    Darwin.chmod(logFile.path, 0o600)
-                }
-            }
-        }
-        // Forward to live SkyDive control.sock if running so voice/agent answers directly.
-        let skySock = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/state/skydive/control.sock").path
-        var payload = entry
-        payload["op"] = "lightfield_reply"
-        if forwardUnixSocket(path: skySock, payload: payload) {
-            captions.show(mode == "sideask" ? "已发送划词追问给 SkyDive…" : "已发送追问给 SkyDive…", save: false)
-        } else if forwardReplyOnly {
-            captions.show("SkyDive 未连接，追问未发送。", save: false)
-        } else {
-            openCanvasChat(voice: false)
-            canvasChat.enqueue(question, quote: quote)
-        }
-    }
-
-    private func forwardUnixSocket(path: String, payload: [String: Any]) -> Bool {
-        guard FileManager.default.fileExists(atPath: path),
-              var data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
-        data.append(UInt8(ascii: "\n"))
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { Darwin.close(fd) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
-        guard bytes.count < maxLen else { return false }
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: UInt8.self, capacity: maxLen) { dst in
-                for i in 0..<bytes.count { dst[i] = bytes[i] }
-                dst[bytes.count] = 0
-            }
-        }
-        let res = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                Darwin.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard res == 0 else { return false }
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            _ = Darwin.write(fd, base, data.count)
-        }
-        return true
     }
 
     private func cleanupSocket() {
@@ -334,6 +258,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "mode": "standalone",
                 "pid": Int(ProcessInfo.processInfo.processIdentifier),
                 "lightfieldActive": lightfield.active,
+                "directCardReplies": true,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,
@@ -362,10 +287,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         case "lightfield":
             presentation += 1
             let version = presentation
-            forwardReplyOnly = obj["forwardReplyOnly"] as? Bool ?? false
             canvasChat.bind(obj["superaSource"] as? [String: Any])
-            if forwardReplyOnly { lightfield.onVoice = nil }
-            else { lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) } }
             let duration = max(0, min(300, (obj["duration"] as? NSNumber)?.intValue ?? 0))
             let slow = (obj["slow"] as? Bool) ?? false
             var data: [String: Any] = [

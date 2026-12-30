@@ -98,6 +98,32 @@ class CardTurns(unittest.TestCase):
         service.run()
         self.assertEqual(service.sends, [dict(routeId='r'), dict(routeId='r', startupThreadId='native-synthetic')])
 
+    def test_busy_then_final_and_no_smart_route(self):
+        service = Fixture()
+        views = iter([dict(status='ready', messages=[]),
+                      dict(status='busy', messages=[dict(role='user', text='展开', id='1'),
+                                                    dict(role='assistant', text='处理中')]),
+                      dict(status='ready', messages=[dict(role='user', text='展开', id='1'),
+                                                     dict(role='assistant', text='完成')])])
+        service.chat = lambda: next(views)
+        events = service.run(source=SOURCE)
+        self.assertEqual(events[-1], {'answer': '完成'})
+        self.assertTrue(service.plans[0]['currentOnly'] and service.plans[0]['localOnly'])
+        self.assertEqual(len(service.sends), 1)
+
+    def test_conflict_cannot_start_another_route(self):
+        service = Fixture()
+        http = service.http
+        def conflict(base, method, path, *args, **kwargs):
+            if path == '/api/route/dispatch':
+                return 409, {}
+            return http(base, method, path, *args, **kwargs)
+        service.http = conflict
+        with self.assertRaises(ValueError):
+            service.run(source=SOURCE)
+        self.assertEqual(len(service.plans), 1)
+        self.assertTrue(service.plans[0]['currentOnly'])
+
     def test_parent_source_reuses_terminal(self):
         service = Fixture()
         service.run(source={'parents':[12, 34], 'issuedAt': 100})
