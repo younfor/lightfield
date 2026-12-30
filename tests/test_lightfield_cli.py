@@ -96,6 +96,31 @@ class TestCanvasRouting(unittest.TestCase):
                 self.assertEqual(canvas['height'], height)
                 self.assertIn('<details', canvas['html'])
 
+    def test_origin_is_separate_from_supera_and_preview(self):
+        import runpy
+        from unittest.mock import Mock, patch
+        main = runpy.run_path(str(CLI_PATH))['main']
+        ipc = Mock(return_value={'ok': True})
+        thread = '12345678-1234-1234-1234-123456789abc'
+        with patch.dict(os.environ, {'CODEX_THREAD_ID': thread}, clear=True), patch.dict(
+                main.__globals__, dispatch_ipc=ipc, _card_origin=dict, _print_result=lambda res: int(not res['ok'])):
+            for args in (['card', 'hello'], ['render', '<div>hello</div>']):
+                self.assertEqual(main(args), 0)
+                self.assertEqual(ipc.call_args.args[0]['sourceURL'], 'codex://threads/' + thread)
+                self.assertEqual(main(['--supera-session', 't1', '--supera-created-at', '42', *args]), 0)
+                self.assertFalse(ipc.call_args.args[0]['sourceURL'])
+                url = 'https://example.org/chat/2'
+                self.assertEqual(main(['--source-url', url, *args]), 0)
+                self.assertEqual(ipc.call_args.args[0]['sourceURL'], url)
+                self.assertNotIn('sourceURL', ipc.call_args.args[0]['superaSource'])
+            self.assertEqual(main(['render', '--preview']), 0)
+            self.assertTrue(ipc.call_args.args[0]['preview'])
+            self.assertNotIn('sourceURL', ipc.call_args.args[0])
+            ipc.reset_mock()
+            for url in ('file:///tmp', 'javascript:void(0)', 'https://a:b@example.org', 'codex://threads/new'):
+                self.assertEqual(main(['--source-url', url, 'card', 'x']), 1)
+            ipc.assert_not_called()
+
     def test_card_timeouts(self):
         import runpy
         from unittest.mock import Mock, patch
@@ -137,11 +162,11 @@ class TestCanvasRouting(unittest.TestCase):
         from unittest.mock import Mock, patch
 
         send = runpy.run_path(str(CLI_PATH))['dispatch_ipc']
-        old = dict(mode='standalone', directCardReplies=True, livingReplies=True, lightfieldActive=False,
+        old = dict(mode='standalone', directCardReplies=True, livingReplies=True, styledFollowups=True, lightfieldActive=False,
                    lightfieldPreparing=False, overlayVisible=False, notesOpen=False, toastVisible=False,
                    conversationOpen=False, voiceActive=False, cardTalkAvailable=False)
         for flags in ({}, {'lightfieldActive': True}, {'voiceActive': True}, {'notesOpen': True},
-                      {'styledFollowups': True}, {'lightfieldActive': None}):
+                      {'cardOriginNavigation': True}, {'lightfieldActive': None}):
             ipc = Mock(side_effect=[dict(old, **flags), {'ok':True}, {'ok':True}])
             sock = Mock()
             sock.exists.return_value = False

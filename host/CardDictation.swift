@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import Speech
 
-// Instances only start from a native button action. No audio leaves this Mac.
+// Only a manual start can prompt for permissions. No audio leaves this Mac.
 final class CardDictation {
     private let engine = AVAudioEngine()
     private var recognizer: SFSpeechRecognizer?
@@ -13,16 +13,35 @@ final class CardDictation {
     private var draft = ""
     private var lastSound: TimeInterval = 0
     #if CARD_CHAT_CHECKS
-    func simulateStart() { active = true }
+    var testAuthorized = true
     #endif
     private(set) var active = false
     var onText: (String) -> Void = { _ in }
     var onPartial: (String) -> Void = { _ in }
     var onError: (String) -> Void = { _ in }
 
-    func start() {
+    var onReady: () -> Void = {}
+
+    var authorized: Bool {
+        #if CARD_CHAT_CHECKS
+        return testAuthorized
+        #else
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              session["CGSSessionScreenIsLocked"] as? Bool != true,
+              session["kCGSSessionOnConsoleKey"] as? Bool != false else { return false }
+        return SFSpeechRecognizer.authorizationStatus() == .authorized &&
+            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        #endif
+    }
+
+    func start(automatic: Bool = false) {
         guard !active else { return }
+        guard !automatic || authorized else { return }
         active = true
+        #if CARD_CHAT_CHECKS
+        if testAuthorized { onReady() } else { fail("未授权麦克风") }
+        #else
+        if automatic { listen(); return }
         let token = generation
         onPartial("正在准备本机听写…")
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
@@ -38,6 +57,7 @@ final class CardDictation {
                 }
             }
         }
+        #endif
     }
 
     private func listen() {
@@ -75,6 +95,7 @@ final class CardDictation {
         }
         tapInstalled = true
         do { try engine.start() } catch { return fail("麦克风无法启动，可继续打字") }
+        onReady()
         onPartial("")
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {

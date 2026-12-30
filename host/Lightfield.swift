@@ -1,6 +1,48 @@
 import AppKit
 import WebKit
 
+/// Navigation belongs to the issuer. The reply bridge may later bind a
+/// different session. Never let rendered HTML or a reply change this link.
+struct CardOrigin {
+    let url: URL
+    let name: String
+    var hint: String { "回到原会话 · " + name }
+
+    init?(source: [String: Any], link: String?) {
+        if let link, !link.isEmpty {
+            guard link.utf8.count <= 2048, !link.contains("\\"),
+                  link.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+                  let url = URL(string: link), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil else { return nil }
+            if url.scheme == "codex", host == "threads",
+               let id = UUID(uuidString: String(url.path.dropFirst())),
+               link.lowercased() == "codex://threads/" + id.uuidString.lowercased() {
+                name = "Codex"
+            } else if url.scheme == "https", link.hasPrefix("https://") {
+                name = host
+            } else { return nil }
+            self.url = url
+            return
+        }
+        guard let id = source["id"] as? String, id.utf8.count <= 128,
+              id.range(of: "^t[0-9a-z]+$", options: .regularExpression) != nil,
+              let created = source["createdAt"] as? Int, created > 0,
+              let port = (source["port"] ?? 43180) as? Int, (1...65535).contains(port) else { return nil }
+        var target = URLComponents()
+        target.scheme = "http"
+        target.host = "127.0.0.1"
+        target.port = port
+        target.path = "/"
+        var fragment = URLComponents()
+        fragment.queryItems = [URLQueryItem(name: "session", value: id),
+                               URLQueryItem(name: "createdAt", value: String(created))]
+        target.percentEncodedFragment = fragment.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = target.url else { return nil }
+        self.url = url
+        name = "SuperA"
+    }
+}
+
 class LightfieldSurface: NSView {
     override func makeBackingLayer() -> CALayer {
         let layer = CAGradientLayer()
@@ -160,6 +202,27 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     let replyButton = NSButton()
     let voiceButton = NSButton()
     let phaseButton = NSButton()
+    let originButton = NSButton()
+    private var issuer: CardOrigin?
+    var openOrigin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    private var voiceStatus: String?
+
+    @objc private func jumpToOrigin() {
+        guard let issuer else { return }
+        if openOrigin(issuer.url) { minimize() }
+        else { setTurnStatus("无法打开原会话 · " + issuer.name) }
+    }
+
+    func showVoice(_ active: Bool, _ partial: String) {
+        let changed = active != (voiceStatus != nil)
+        voiceStatus = active ? (partial.isEmpty ? "正在听 · 停顿自动发送 · 点麦克风关闭后续语音" : "正在听 · " + partial) : nil
+        guard changed else { layoutFooter(); return }
+        voiceButton.toolTip = active ? "停止听写并关闭后续卡片语音" : "开启连续听写 · 停顿自动发送，后续卡片也开启"
+        voiceButton.setAccessibilityLabel(voiceButton.toolTip)
+        voiceButton.layer?.backgroundColor = active ? NSColor.systemMint.withAlphaComponent(0.22).cgColor : nil
+        setButtonSymbol(voiceButton, name: active ? "mic.fill" : "mic", tint: active ? .systemMint : buttonInk)
+        layoutFooter()
+    }
     private let phasePopover = NSPopover()
     private var sourceName = ""
     private var sourceID = ""
@@ -170,13 +233,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         }
     }
     var onEndConversation: (() -> Void)?
+    var onSuspendConversation: (() -> Void)?
     func holdForConversation() {
         heldForConversation = true
         countdown.cancel()
         layoutFooter()
     }
     @objc private func voiceClicked() {
-        if replyActive { closeReplyBar() }
+        guard presented else { return }
         holdForConversation()
         onVoice?()
     }
@@ -223,6 +287,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private let timing = NSTextField(labelWithString: "")
     private var phases: [String] = []
     private(set) var lastPhases: [String] = []
+    var onPresented: (() -> Void)?
     var onDisplay: (([String]) -> Void)?
     var onReply: ((_ mode: String, _ question: String, _ quote: String, _ cardText: String) -> Void)?
     var onStateChange: ((_ active: Bool, _ cardText: String) -> Void)?
@@ -287,9 +352,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         configureActionButton(copyButton, symbolName: "doc.on.doc", tooltip: "复制文字 (可选中后 ⌘C)", action: #selector(copyClicked))
         configureActionButton(replyButton, symbolName: "bubble.left.and.text.bubble.right", tooltip: "追问 / SideAsk (选字划词追问，⌘K)", action: #selector(replyToggleClicked))
 
-        configureActionButton(voiceButton, symbolName: "mic", tooltip: "连续语音对话 · 停顿后自动发送到 SuperA", action: #selector(voiceClicked))
+        configureActionButton(voiceButton, symbolName: "mic", tooltip: "开启连续听写 · 停顿自动发送，后续卡片也开启", action: #selector(voiceClicked))
         configureActionButton(phaseButton, symbolName: "clock", tooltip: "渲染明细", action: #selector(togglePhases))
         phasePopover.behavior = .transient
+        configureActionButton(originButton, symbolName: "arrow.up.forward.square", tooltip: "回到原会话", action: #selector(jumpToOrigin))
+        topBar.addSubview(originButton)
         topBar.addSubview(phaseButton)
         topBar.addSubview(voiceButton)
         topBar.addSubview(replyButton)
@@ -450,7 +517,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard !minimized, active || preparing, let root = window.contentView else { return }
         countdown.cancel()
         if replyActive { closeReplyBar() }
-        onEndConversation?()
+        onSuspendConversation?()
         phasePopover.close()
         expandedFrame = window.frame
         minimized = true
@@ -539,7 +606,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
         } else {
-            barTitle.stringValue = sourceName.isEmpty ? "Lightfield" : "SuperA · " + sourceName
+            barTitle.stringValue = sourceName.isEmpty ? (issuer?.name ?? "Lightfield") : "SuperA · " + sourceName
         }
     }
 
@@ -579,11 +646,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         phaseButton.isHidden = compact
         let neighbor = voiceButton.isHidden ? replyButton : voiceButton
         phaseButton.frame = NSRect(x: neighbor.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
+        originButton.isHidden = compact || issuer == nil
+        originButton.frame = NSRect(x: phaseButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
         let gripW: CGFloat = 16
         let gripH: CGFloat = 3
         dragGrip.frame = NSRect(x: padX + 2, y: round((barH - gripH) / 2), width: gripW, height: gripH)
         let titleX = dragGrip.frame.maxX + 8
-        let rightLimit = (compact ? minimizeButton.frame.minX : phaseButton.frame.minX) - 8
+        let leadingAction = originButton.isHidden ? phaseButton : originButton
+        let rightLimit = (compact ? minimizeButton.frame.minX : leadingAction.frame.minX) - 8
         barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(0, rightLimit - titleX), height: 16)
         updateBarTitle()
         styleTopBar()
@@ -635,7 +705,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         dragGrip.layer?.backgroundColor = labelInk.withAlphaComponent(0.38).cgColor
         buttonInk = ink(colors.last!).withAlphaComponent(0.82)
         closeButton.contentTintColor = buttonInk
-        voiceButton.contentTintColor = buttonInk
+        voiceButton.contentTintColor = voiceStatus == nil ? buttonInk : (ink(colors.last!) == .white ? .systemMint : .systemTeal)
+        originButton.contentTintColor = buttonInk
         phaseButton.contentTintColor = buttonInk
         if !minimized { minimizeButton.contentTintColor = buttonInk }
         if !replyActive { replyButton.contentTintColor = buttonInk }
@@ -855,6 +926,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         edgeColors = []
         bottomColors = []
         phasePopover.close()
+        issuer = nil
+        originButton.isHidden = true
         sourceName = ""
         sourceID = ""
         visualTurns = true
@@ -1030,7 +1103,12 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         prepare(width: w, height: h)
         guard let page = web else { return false }
         preparing = false
-        showSource(data["origin"] as? [String: Any] ?? [:])
+        let source = data["origin"] as? [String: Any] ?? [:]
+        issuer = CardOrigin(source: source, link: data["sourceURL"] as? String)
+        originButton.toolTip = issuer?.hint
+        originButton.setAccessibilityLabel(issuer?.hint)
+        showSource(source)
+        layoutTopBar(in: page.frame, compact: false)
         let current = generation
         failure = fallback
         self.duration = duration
@@ -1092,7 +1170,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         return true
     }
 
-    func setTurnStatus(_ message: String) {
+    func setTurnStatus(_ message: String?) {
         turnStatus = message
         layoutFooter()
     }
@@ -1129,7 +1207,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     // Status and composer share a native footer outside the WebKit viewport.
     private func layoutFooter() {
         guard !minimized, let page = web, let layer = footer.layer as? CAGradientLayer else { return }
-        let status = turnStatus ?? pendingStatus
+        let status = turnStatus ?? voiceStatus ?? pendingStatus
         let showRow = status != nil || !countdownText.isEmpty
         // Keep the web viewport and top edge fixed when the status row folds.
         let base = showRow || !presented ? Self.bottomAreaHeight : Self.composerHeight + 20
@@ -1277,6 +1355,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             }
             self.updateStrip("正在采样首帧…")
             self.window.orderFrontRegardless()
+            if !self.minimized { self.onPresented?() }
             self.onStateChange?(true, self.currentCardText)
             // Collect timings after presentation. A diagnostic failure must never
             // hide a valid answer or affect its lifetime.

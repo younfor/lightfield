@@ -8,12 +8,20 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     private let status = NSTextField(labelWithString: "")
     private let field = NSTextField()
     private let transcript = NSTextView()
+    let jumpButton = NSButton()
     private let microphone = NSButton()
     private let voice = CardDictation()
     #if CARD_CHAT_CHECKS
     var testVoice: CardDictation { voice }
     var testTranscript: String { transcript.string }
     #endif
+    // Only the host's normal socket supplies a persistent preference. Tests
+    // and isolated hosts never inherit permission to resume from another host.
+    var preferences: UserDefaults?
+    var voiceEnabled: Bool { preferences?.bool(forKey: "resumeCardVoice") == true }
+    var canResume: Bool { voiceEnabled && voice.authorized }
+    var onVoiceChange: ((Bool, String) -> Void)?
+    private var inline = false
     private var source: [String: Any] = [:]
     private var context = ""
     private var pending: [[String: Any]] = []
@@ -26,7 +34,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     var onAnswer: ((String, String, [Any]?) -> Void)?
     var useVisuals: (() -> Bool)?
     var onSource: (([String: Any]) -> Void)?
-    var onStatus: ((String) -> Void)?
+    var onStatus: ((String?) -> Void)?
 
     override init() {
         super.init()
@@ -40,11 +48,15 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         heading.font = .systemFont(ofSize: 12, weight: .semibold)
         heading.frame = NSRect(x: 15, y: 144, width: 242, height: 18)
         root.addSubview(heading)
-        let end = NSButton(title: "结束对话", target: self, action: #selector(close))
+        let end = NSButton(title: "结束对话", target: self, action: #selector(endConversation))
         end.frame = NSRect(x: 329, y: 138, width: 90, height: 28)
         end.bezelStyle = .rounded
         end.keyEquivalent = "\u{1b}"
         root.addSubview(end)
+        jumpButton.isHidden = true
+        jumpButton.image = NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "回到原会话")
+        jumpButton.frame = NSRect(x: 292, y: 138, width: 32, height: 28)
+        root.addSubview(jumpButton)
         let scroll = NSScrollView(frame: NSRect(x: 14, y: 66, width: 402, height: 66))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -72,9 +84,20 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         microphone.target = self
         microphone.action = #selector(toggleVoice)
         root.addSubview(microphone)
-        voice.onText = { [weak self] text in self?.enqueue(text) }
+        voice.onReady = { [weak self] in
+            guard let self else { return }
+            if !self.voiceEnabled { self.preferences?.set(true, forKey: "resumeCardVoice") }
+            self.refresh()
+        }
+        voice.onText = { [weak self] text in
+            guard let self else { return }
+            self.speaking = ""
+            self.enqueue(text, inlineCard: self.inline ? self.context : nil)
+        }
         voice.onPartial = { [weak self] text in self?.speaking = text; self?.refresh() }
-        voice.onError = { [weak self] error in self?.speaking = ""; self?.refresh(error) }
+        voice.onError = { [weak self] error in self?.speaking = ""; self?.refresh(error); self?.onStatus?(error) }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(close),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
                       NSWorkspace.screensDidSleepNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(close),
@@ -88,7 +111,16 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         transcript.string = ""
     }
 
-    func open(parent: NSWindow, anchor: NSRect, text: String, startVoice: Bool) {
+    func toggleInline(text: String, automatic: Bool = false) {
+        if automatic && (!canResume || listening) { return }
+        if !listening && worker == nil { onStatus?(nil) }
+        context = String(text.prefix(2000))
+        inline = true
+        setVoice(!listening, automatic: automatic)
+    }
+
+    func open(parent: NSWindow, anchor: NSRect, text: String, startVoice: Bool, automatic: Bool = false) {
+        inline = false
         context = String(text.prefix(2000))
         let area = parent.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
         let size = window.frame.size
@@ -106,13 +138,24 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
                    "优先回到发卡会话。原会话已结束时，为这张卡新建会话。")
         }
         refresh()
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(field)
-        if startVoice && !voice.active { toggleVoice() }
+        if automatic {
+            window.orderFrontRegardless()
+        } else {
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(field)
+        }
+        if startVoice && !voice.active { setVoice(true, automatic: automatic) }
+    }
+
+    @objc private func endConversation() {
+        preferences?.set(false, forKey: "resumeCardVoice")
+        close()
     }
 
     @objc func close() {
+        inline = false
+        onVoiceChange?(false, "")
         generation += 1
         voice.stop()
         speaking = ""
@@ -128,19 +171,29 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         onFinish?()
     }
 
+    func suspendVoice() {
+        voice.stop()
+        speaking = ""
+        refresh()
+    }
+
     @objc private func toggleVoice() {
-        if voice.active {
-            voice.stop()
-            speaking = ""
-            refresh()
+        setVoice(!listening)
+    }
+
+    private func setVoice(_ enabled: Bool, automatic: Bool = false) {
+        if !enabled {
+            preferences?.set(false, forKey: "resumeCardVoice")
+            suspendVoice()
         } else {
-            voice.start()
+            voice.start(automatic: automatic)
+            if voice.active { refresh() }
         }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         guard command == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        close()
+        endConversation()
         return true
     }
 
@@ -161,6 +214,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     }
 
     private func refresh(_ notice: String? = nil) {
+        onVoiceChange?(listening, speaking)
         heading.stringValue = voice.active ? "●  正在听 · 停顿后自动发送" : "Lightfield   /   SuperA"
         heading.textColor = voice.active ? .systemMint : .white
         microphone.title = voice.active ? "暂停听写" : "开始语音"
@@ -263,11 +317,15 @@ extension Lightfield {
             self?.holdForConversation()
             chat?.enqueue(question, quote: quote, inlineCard: card)
         }
+        chat.onVoiceChange = { [weak self] active, partial in self?.showVoice(active, partial) }
         chat.onSource = { [weak self] source in self?.showSource(source) }
         chat.onStatus = { [weak self] message in self?.setTurnStatus(message) }
         chat.useVisuals = { [weak self] in self?.visualTurns ?? false }
         chat.onAnswer = { [weak self] question, answer, visual in
             self?.appendTurn(question: question, answer: answer, visual: visual)
+        }
+        onSuspendConversation = { [weak chat] in
+            if chat?.isOpen == true { chat?.close() } else { chat?.suspendVoice() }
         }
         onEndConversation = { [weak chat] in chat?.close() }
     }
