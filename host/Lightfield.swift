@@ -108,6 +108,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private let timerLabel = NSTextField(labelWithString: "")
     private var bottomColors: [NSColor] = []
     private var pendingStatus: String?
+    private var turnStatus: String?
     private var heldForConversation = false
     private static let minimizedWidth: CGFloat = 272
     private static let minimizedHeight: CGFloat = 36
@@ -365,7 +366,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyInput.stringValue = ""
         activeQuote = ""
         closeReplyBar()
-        updateStrip(mode == "sideask" ? "已发送划词追问…" : "已发送追问…")
+        setTurnStatus("正在发送…")
         onReply?(mode, q, quote, cardText)
     }
 
@@ -731,6 +732,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         bottomColors = []
         pendingStatus = nil
         heldForConversation = false
+        turnStatus = nil
         if replyOpen {
             replyOpen = false
             window.makeFirstResponder(nil)
@@ -932,6 +934,43 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         return true
     }
 
+    func setTurnStatus(_ message: String) {
+        turnStatus = message
+        layoutFooter()
+    }
+
+    func appendTurn(question: String, answer: String) {
+        guard let page = web, presented else { return }
+        // The original document, selection, window, and any draft stay alive.
+        // Both arguments are data. Never evaluate model output as HTML or JS.
+        let script = """
+        const block = document.createElement('section');
+        block.style.cssText = 'display:block;padding:18px 24px 22px;background:#122435;color:#eef5fa;border-top:1px solid #304659;white-space:pre-wrap;overflow-wrap:anywhere';
+        const prompt = document.createElement('div');
+        prompt.style.cssText = 'color:#78dfcf;font:600 13px/1.6 -apple-system,PingFang SC;margin-bottom:8px';
+        prompt.textContent = question;
+        const response = document.createElement('div');
+        response.style.cssText = 'font:15px/1.7 -apple-system,PingFang SC';
+        response.textContent = answer;
+        block.append(prompt, response);
+        document.body.append(block);
+        block.scrollIntoView({block:'start'});
+        return document.body.scrollHeight;
+        """
+        setTurnStatus("已回复")
+        page.callAsyncJavaScript(script, arguments: ["question": question, "answer": answer],
+                                 in: nil, in: .defaultClient) { [weak self, weak page] result in
+            guard let self, let page, self.web === page else { return }
+            guard case .success(let value) = result, let height = value as? NSNumber else {
+                self.setTurnStatus("回复显示失败，请在 SuperA 查看")
+                return
+            }
+            self.renderedText += "\n\n" + question + "\n" + answer
+            self.fitContent(CGFloat(height.doubleValue), in: page)
+            self.onStateChange?(true, self.currentCardText)
+        }
+    }
+
     private func updateStrip(_ pending: String? = nil) {
         pendingStatus = pending
         layoutFooter()
@@ -965,7 +1004,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let y = round((height - 16) / 2)
         timerLabel.frame = NSRect(x: width - 14 - timerWidth, y: y, width: timerWidth, height: 16)
         timing.frame = NSRect(x: 14, y: y, width: max(0, width - 28 - timerWidth), height: 16)
-        let steps = phases + (pendingStatus.map { [$0] } ?? [])
+        let steps = (turnStatus ?? pendingStatus).map { [$0] } ?? phases
         let full = steps.joined(separator: "   ·   ")
         timing.toolTip = full
         timing.stringValue = full

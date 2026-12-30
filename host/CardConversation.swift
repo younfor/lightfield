@@ -23,6 +23,8 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     var listening: Bool { voice.active }
     var isOpen: Bool { window.isVisible }
     var onFinish: (() -> Void)?
+    var onAnswer: ((String, String) -> Void)?
+    var onStatus: ((String) -> Void)?
 
     override init() {
         super.init()
@@ -166,9 +168,16 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
             voice.active ? "请说话 · 结束对话或 Esc 停止" : "麦克风已关闭")
     }
 
-    func enqueue(_ text: String, quote: String = "") {
-        guard isOpen else { return }
-        guard pending.count < 4 else { voice.stop(); refresh("待发消息过多，听写已暂停"); return }
+    func enqueue(_ text: String, quote: String = "", inlineCard: String? = nil) {
+        guard isOpen || inlineCard != nil else { return }
+        if let inlineCard { context = String(inlineCard.prefix(2000)) }
+        guard pending.count < 4 else {
+            voice.stop()
+            refresh("待发消息过多，听写已暂停")
+            onStatus?("待发消息过多，本条未发送")
+            return
+        }
+        onStatus?(worker == nil ? "正在发送…" : "等待上一条回复…")
         append("你", text)
         pending.append(["question":text, "quote":quote])
         startNext()
@@ -177,6 +186,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     private func startNext() {
         guard worker == nil, !pending.isEmpty else { refresh(); return }
         var payload: [String: Any] = pending.removeFirst()
+        let question = payload["question"] as? String ?? ""
         payload["source"] = source
         payload["card"] = context
         let process = Process(), input = Pipe(), output = Pipe()
@@ -212,12 +222,14 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
                         if let binding = event["source"] as? [String: Any] { self.source = binding }
                         if let answer = event["answer"] as? String {
                             self.append("SuperA", answer)
+                            self.onAnswer?(question, answer)
                             self.worker = nil
                             self.startNext()
                         } else if let error = event["error"] as? String {
                             self.fail(error)
                         } else if event["sent"] as? Bool == true {
                             self.status.stringValue = "已发送 · 等待 SuperA 回复…"
+                            self.onStatus?("已发送 · 等待回复…")
                         }
                     }
                 }
@@ -234,7 +246,22 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         worker = nil
         pending.removeAll()
         speaking = ""
+        onStatus?(message)
         append("提示", message)
         refresh("已暂停 · 未自动重发")
+    }
+}
+
+extension Lightfield {
+    func connectReplies(to chat: CardConversation) {
+        onReply = { [weak self, weak chat] _, question, quote, card in
+            self?.holdForConversation()
+            chat?.enqueue(question, quote: quote, inlineCard: card)
+        }
+        chat.onStatus = { [weak self] message in self?.setTurnStatus(message) }
+        chat.onAnswer = { [weak self] question, answer in
+            self?.appendTurn(question: question, answer: answer)
+        }
+        onEndConversation = { [weak chat] in chat?.close() }
     }
 }

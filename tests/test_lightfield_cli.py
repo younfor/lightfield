@@ -100,30 +100,40 @@ class TestCanvasRouting(unittest.TestCase):
                 self.assertEqual(main(args), 0)
                 self.assertEqual(ipc.call_args.args[0]['duration'], seconds)
 
-    def test_legacy_and_interactive_hosts(self):
+    def test_card_stays_with_source_even_when_skydive_is_live(self):
         import runpy
         from unittest.mock import Mock, patch
 
         cli = runpy.run_path(str(CLI_PATH))
         send = cli['dispatch_ipc']
-        sky, local = cli['SKYDIVE_CONTROL_SOCK'], cli['OVERLAY_SOCK']
-        for interactive in (True, False):
-            for op in ('lightfield_prepare', 'lightfield', 'lightfield_dismiss'):
-                def respond(sock, data, **kwargs):
-                    if data['op'] == 'status':
-                        if sock == sky:
-                            return {'ok': True, 'lightfieldInteractive': interactive}
-                        return {'lightfieldActive': True}
-                    return {'ok': True}
+        for op in ('lightfield_prepare', 'lightfield', 'lightfield_dismiss', 'card'):
+            ipc = Mock(return_value={'ok': True, 'directCardReplies': True})
+            data = {'op': op, 'superaSource': {'id': 't3', 'createdAt': 88}}
+            with patch.dict(send.__globals__, _send_unix=ipc):
+                self.assertTrue(send(data)['ok'])
+            self.assertTrue(all(c.args[0] == cli['OVERLAY_SOCK'] for c in ipc.call_args_list))
+            self.assertEqual(ipc.call_args.args[1], data)
 
-                ipc = Mock(side_effect=respond)
-                with patch.dict(send.__globals__, _send_unix=ipc):
-                    self.assertTrue(send({'op': op})['ok'])
-                target, payload = ipc.call_args.args
-                self.assertEqual(target, sky if interactive else local)
-                self.assertEqual(payload['op'], op)
-                if op == 'lightfield':
-                    self.assertEqual(bool(payload.get('forwardReplyOnly')), not interactive)
+    def test_no_silent_downgrade_to_relay_host(self):
+        import runpy
+        from unittest.mock import Mock, patch
+
+        send = runpy.run_path(str(CLI_PATH))['dispatch_ipc']
+        ipc = Mock(return_value={'ok': True, 'mode': 'standalone'})
+        with patch.dict(send.__globals__, _send_unix=ipc):
+            self.assertFalse(send({'op': 'lightfield'})['ok'])
+        self.assertEqual([c.args[1]['op'] for c in ipc.call_args_list], ['status'])
+
+    def test_source_matches_live_ancestor_only(self):
+        from lib.card_source import _terminal_source
+        origin = dict(state='live', address='t1', created_ms=123, pid=12,
+                      foreground=dict(pid=32), labels={'supera.owner': 'native'})
+        other = dict(origin, pid=15, foreground=None, address='t2')
+        self.assertEqual(_terminal_source([other, origin], [32, 15], 125),
+                         {'id': 't1', 'createdAt': 123})
+        for rows in ([other], [origin, origin], [dict(origin, created_ms=130)],
+                     [dict(origin, state='finished')], [dict(origin, labels={})]):
+            self.assertIsNone(_terminal_source(rows, [32], 125))
 
 
 class TestStandaloneLightfieldE2E(unittest.TestCase):
