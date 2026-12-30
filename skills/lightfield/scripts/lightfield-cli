@@ -67,6 +67,7 @@ HOST_SWIFT_FILES = (
     'NotesWindow.swift',
     'Captions.swift',
     'Lightfield.swift',
+    'TurnLayout.swift',
     'CardConversation.swift',
     'CardDictation.swift',
 )

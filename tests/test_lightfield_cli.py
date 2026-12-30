@@ -34,6 +34,10 @@ def _run_cli(*args: str, stdin_text: str | None = None, timeout: float = 30.0) -
 
 
 class TestLightfieldSanitizer(unittest.TestCase):
+    def test_question_is_inert_markup(self):
+        self.assertTrue(lightfield.sanitize_standalone('<span data-lf-ask>哪一步最慢？</span>'))
+        self.assertFalse(lightfield.sanitize_standalone('<span data-lf-ask onclick="send()">发送</span>'))
+
     def test_native_disclosure_and_selectable_code(self):
         snippet = '<details><summary>展开</summary><code data-lf-select>hello</code></details>'
         self.assertTrue(lightfield.sanitize_standalone(snippet))
