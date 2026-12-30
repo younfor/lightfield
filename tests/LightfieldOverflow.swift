@@ -42,7 +42,7 @@ card.onDisplay = { _ in
     card.closeReplyBar()
     card.minimize()
     card.restore()
-    check(page.frame == frame, "restore fitted size")
+    check(page.frame.size == frame.size && page.frame.minY == card.footer.frame.maxY, "restore fitted size")
     page.evaluateJavaScript("""
       (() => {
         const box=document.querySelector('div div:last-child'), last=document.querySelector('span');

@@ -16,7 +16,7 @@ triggers:
 # Lightfield Desktop Rendering Skill（独立可用 · HTML+SVG + Markdown 原生桌面层）
 
 让任意 Agent（Claude Code / Codex / Antigravity / SuperA / SkyDive / Shell 脚本）通过 `lightfield-cli` 直接在 macOS 桌面上呈现定制界面：
-- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、横向溢出回退纯文本，纵向按内容增高，超出屏幕时正文可滚动），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点、自带渲染耗时条。
+- **Lightfield 定制画布（`render`）**：每次按问题现写的静态 HTML + 内联 SVG，经过严格白名单与非持久 WebKit 沙盒（禁 JS、禁外链、禁事件、禁表单、横向溢出回退纯文本，纵向按内容增高，超出屏幕时正文可滚动），支持**鼠标选字 + `⌘C` 复制**、顶栏的**追问、复制、最小化和关闭**按钮、`Esc` 关闭、拖动顶栏移动，不抢前台焦点。渲染完成后点顶栏时钟查看各阶段耗时。
 - **原生 Markdown 备注卡（`card`）**、**置顶 Markdown 便签（`note`）**、**轻量气泡（`toast`）**、**屏幕标注（`draw`）**。
 - **原会话追问**。画布和卡片由 Lightfield 独立显示。即使 SkyDive 在线，打字、引用和语音追问也直接送到 SuperA。图文回复追加在原卡内，Markdown 卡原位更新。
 
@@ -27,6 +27,17 @@ triggers:
 请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
 
 SuperA 发卡时传入会话身份。终端发卡时按进程父链和终端创建时间识别来源，不按标题或最近使用时间猜测。也可在子命令前传入 `--supera-session t1 --supera-created-at <毫秒时间戳>`。原会话不存在时，首次追问为这张卡新建会话，附上最多 2000 字原文，后续沿用。投递结果不明时停止，不自动重发。
+
+## 按回答设计首屏
+
+- 先给一句短结论和对用户的影响。风险、费用边界、失败和待决定项留在首屏。简短确认用小画布。
+- 每次根据内容重新设计正文。语音设置可画输入、推理、输出的路径，区分本地语音费和模型费用。任务进度可画时间线，比较数据用同尺度图。只画能说明问题的图形。
+- 用原生 `<details><summary>配置与验证</summary>…</details>` 收起参数、日志或测试过程。摘要只引用已验证的事实。正文使用自然高度，避免固定高度和裁切。不要画假按钮、重复顶栏、输入框或计时器。
+- 一次生成静态 HTML 和内联 SVG。直接显示结论，交给宿主绘制轮廓、图形入场和渲染明细，无需额外模型请求或延时。
+
+[本地语音示例](examples/local-voice.html) 展示了一种波形图、处理路径与验证折叠区的组合。可用 `lightfield-cli render --width 744 --file examples/local-voice.html` 在本技能目录试映。其他题目需按内容重新设计。
+
+省略 `--height` 时从 100 像素起按内容增高。需要特定最小高度时显式指定。确认来源后，顶栏和输入框显示会话名或编号。发送状态、错误和显式倒计时仍在输入框上方显示。
 
 ## 常用命令
 

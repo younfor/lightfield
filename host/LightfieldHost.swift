@@ -259,6 +259,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "pid": Int(ProcessInfo.processInfo.processIdentifier),
                 "lightfieldActive": lightfield.active,
                 "directCardReplies": true,
+                "compactCanvas": true,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,
@@ -301,6 +302,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             if let lf = obj["lightfield"] as? [String: Any] {
                 for (k, v) in lf { data[k] = v }
             }
+            data["origin"] = obj["superaSource"] as? [String: Any] ?? [:]
             let plain = (data["plain"] as? String) ?? ""
             let fallback: () -> Void = { [weak self] in
                 guard let self, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

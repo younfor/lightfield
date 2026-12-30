@@ -20,7 +20,11 @@ def _terminal_source(terminals, parents, issued_at):
             labels = t.get('labels') or {}
             if labels.get('supera.owner') != 'native' or not t.get('address'):
                 return None
-            return dict(id=t['address'], createdAt=t['created_ms'])
+            source = dict(id=t['address'], createdAt=t['created_ms'])
+            title = labels.get('supera.manualTitle') or labels.get('supera.title') or t.get('name')
+            if isinstance(title, str) and title.strip():
+                source['title'] = title.strip()[:80]
+            return source
     return None
 
 
