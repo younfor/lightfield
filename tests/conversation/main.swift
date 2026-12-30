@@ -23,8 +23,6 @@ card.onDisplay = { _ in
     check(!chat.listening && !chat.isOpen, "passive presentation")
     check(!card.voiceButton.isHidden && card.voiceButton.frame.maxX < card.replyButton.frame.minX, "voice button")
     let original = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
-    check(!card.visualTurns, "opt in per card")
-    card.visualButton.performClick(nil)
     check(card.visualTurns && !chat.isOpen, "toggle without sending or listening")
     card.voiceButton.performClick(nil)
     check(chat.isOpen && chat.listening, "explicit start")

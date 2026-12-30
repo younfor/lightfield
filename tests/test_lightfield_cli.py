@@ -141,7 +141,7 @@ class TestCanvasRouting(unittest.TestCase):
                    lightfieldPreparing=False, overlayVisible=False, notesOpen=False, toastVisible=False,
                    conversationOpen=False, voiceActive=False, cardTalkAvailable=False)
         for flags in ({}, {'lightfieldActive': True}, {'voiceActive': True}, {'notesOpen': True},
-                      {'visualTurnsAvailable': True}, {'lightfieldActive': None}):
+                      {'styledFollowups': True}, {'lightfieldActive': None}):
             ipc = Mock(side_effect=[dict(old, **flags), {'ok':True}, {'ok':True}])
             sock = Mock()
             sock.exists.return_value = False

@@ -212,7 +212,7 @@ def dispatch_ipc(
                         'toastVisible', 'conversationOpen', 'voiceActive', 'cardTalkAvailable')
                 if (auto_start and payload['op'] in ('lightfield_prepare', 'lightfield')
                         and host and host.get('mode') == 'standalone' and host.get('livingReplies')
-                        and not host.get('visualTurnsAvailable')
+                        and not host.get('styledFollowups')
                         and all(host.get(key) is False for key in busy)):
                     if (_send_unix(overlay_sock, {'op': 'quit'}) or {}).get('ok'):
                         for _ in range(40):
