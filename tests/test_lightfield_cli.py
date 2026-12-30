@@ -78,6 +78,20 @@ class TestLightfieldSanitizer(unittest.TestCase):
 
 
 class TestCanvasRouting(unittest.TestCase):
+    def test_example_fits_content_unless_height_supplied(self):
+        import runpy
+        from unittest.mock import Mock, patch
+
+        main = runpy.run_path(str(CLI_PATH))['main']
+        sample = CLI_PATH.parents[1] / 'examples' / 'local-voice.html'
+        for options, height in [([], 100), (['--height', '240'], 240)]:
+            ipc = Mock(return_value={'ok': True})
+            with patch.dict(main.__globals__, dispatch_ipc=ipc, _card_origin=dict, _print_result=lambda _: 0):
+                self.assertEqual(main(['render', '--file', str(sample), *options]), 0)
+                canvas = ipc.call_args.args[0]['lightfield']
+                self.assertEqual(canvas['height'], height)
+                self.assertIn('<details', canvas['html'])
+
     def test_card_timeouts(self):
         import runpy
         from unittest.mock import Mock, patch
@@ -131,6 +145,9 @@ class TestCanvasRouting(unittest.TestCase):
         other = dict(origin, pid=15, foreground=None, address='t2')
         self.assertEqual(_terminal_source([other, origin], [32, 15], 125),
                          {'id': 't1', 'createdAt': 123})
+        origin['labels'].update({'supera.title': 'generated', 'supera.manualTitle': 'SkyDive'})
+        self.assertEqual(_terminal_source([origin], [32], 125),
+                         {'id': 't1', 'createdAt': 123, 'title': 'SkyDive'})
         for rows in ([other], [origin, origin], [dict(origin, created_ms=130)],
                      [dict(origin, state='finished')], [dict(origin, labels={})]):
             self.assertIsNone(_terminal_source(rows, [32], 125))

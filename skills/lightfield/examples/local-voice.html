@@ -1,0 +1,43 @@
+<main style="padding:0 26px;background:linear-gradient(120deg,#101f25,#123239);color:#eff7f9;font:14px/1.6 -apple-system,PingFang SC">
+  <section style="display:flex;align-items:center;justify-content:space-between;padding:14px 0 18px">
+    <div>
+      <strong style="font-size:28px;letter-spacing:-.6px">本地语音怎么工作</strong>
+      <div style="color:#bad0d4;margin-top:5px">听写和朗读都在本机完成，模型推理的费用另算。</div>
+    </div>
+    <svg width="254" height="88" viewBox="0 0 254 88" fill="none" stroke-width="1.3">
+      <g stroke="#69efce">
+        <path d="M2 44 Q29 45 48 40 T91 54 T127 38 T169 42 T252 44" opacity=".3"/>
+        <path d="M2 44 C42 44 56 12 95 51 S141 15 179 37 S223 46 252 44" opacity=".4"/>
+        <path d="M2 44 C49 45 62 3 95 54 S140 2 180 34 S218 46 252 44" opacity=".55"/>
+        <path d="M2 44 C54 48 73 -7 95 59 S143 -13 180 31 S219 47 252 44" opacity=".7"/>
+        <path d="M2 44 C55 50 78 -16 95 62 S144 -26 180 28 S220 48 252 44"/>
+      </g>
+      <g stroke="#7ecfff">
+        <path d="M2 44 C66 42 62 82 95 41 S129 107 172 51 S208 52 252 44" opacity=".35"/>
+        <path d="M2 44 C58 42 61 88 95 38 S130 120 172 54 S210 53 252 44" opacity=".55"/>
+        <path d="M2 44 C53 42 61 93 95 34 S130 131 172 57 S211 54 252 44" opacity=".7"/>
+        <path d="M2 44 C49 42 61 98 95 30 S130 141 172 60 S215 55 252 44"/>
+      </g>
+    </svg>
+  </section>
+  <section style="display:flex;align-items:center;justify-content:space-between;border-block:1px solid #ffffff20;padding:17px 8px">
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6ce2c4" stroke-width="1.7"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>
+      <div><b>听写</b><div style="color:#a4bec2;font-size:13px">本机识别</div></div>
+    </div>
+    <span style="color:#759ca1;font-size:20px">→</span>
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#edc487" stroke-width="1.7"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
+      <div><b>模型推理</b><div style="color:#e8c999;font-size:13px">可能单独计费</div></div>
+    </div>
+    <span style="color:#759ca1;font-size:20px">→</span>
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6ce2c4" stroke-width="1.7"><path d="M3 9h4l5-4v14l-5-4H3zM16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14"/></svg>
+      <div><b>朗读</b><div style="color:#a4bec2;font-size:13px">本机合成</div></div>
+    </div>
+  </section>
+  <details style="color:#bad0d4;font-size:13px">
+    <summary style="padding:15px 0">如何验证语音是否在本机处理</summary>
+    <div style="padding:0 0 18px">分别检查识别和朗读所用的引擎，再确认本地模型不可用时是否会自动切换到云端。模型推理需单独核对服务设置。</div>
+  </details>
+</main>

@@ -133,6 +133,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     let copyButton = NSButton()
     let replyButton = NSButton()
     let voiceButton = NSButton()
+    let phaseButton = NSButton()
+    private let phasePopover = NSPopover()
+    private var sourceName = ""
+    private var sourceID = ""
     var onVoice: (() -> Void)? {
         didSet {
             // A stream may have laid out the bar before its route was known.
@@ -251,6 +255,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         configureActionButton(replyButton, symbolName: "bubble.left.and.text.bubble.right", tooltip: "追问 / SideAsk (选字划词追问，⌘K)", action: #selector(replyToggleClicked))
 
         configureActionButton(voiceButton, symbolName: "mic", tooltip: "连续语音对话 · 停顿后自动发送到 SuperA", action: #selector(voiceClicked))
+        configureActionButton(phaseButton, symbolName: "clock", tooltip: "渲染明细", action: #selector(togglePhases))
+        phasePopover.behavior = .transient
+        topBar.addSubview(phaseButton)
         topBar.addSubview(voiceButton)
         topBar.addSubview(replyButton)
         topBar.addSubview(copyButton)
@@ -373,7 +380,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     @objc private func clearQuoteClicked() {
         activeQuote = ""
-        layoutReplyBar()
+        layoutFooter()
     }
 
     @objc private func submitReplyClicked() {
@@ -403,6 +410,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         countdown.cancel()
         if replyActive { closeReplyBar() }
         onEndConversation?()
+        phasePopover.close()
         expandedFrame = window.frame
         minimized = true
         web?.isHidden = true
@@ -453,6 +461,36 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         layoutTopBar(in: pageFrame, compact: false)
     }
 
+    // Display metadata never participates in session selection.
+    func showSource(_ source: [String: Any]) {
+        func clean(_ key: String) -> String {
+            let value = (source[key] as? String ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            return String(value.prefix(48))
+        }
+        sourceID = clean("id")
+        sourceName = sourceID.isEmpty ? "" : clean("title")
+        if sourceName.isEmpty { sourceName = sourceID }
+        replyButton.toolTip = sourceID.isEmpty ? "追问 (⌘K)" : "追问 SuperA · " + sourceID + " (⌘K)"
+        updateBarTitle()
+        if presented { updateReplyPlaceholder() }
+    }
+
+    @objc private func togglePhases() {
+        if phasePopover.isShown { phasePopover.close(); return }
+        let rows = ["渲染明细"] + phases
+        let controller = NSViewController()
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 212, height: 24 + 24 * rows.count))
+        for (i, text) in rows.enumerated() {
+            let label = NSTextField(labelWithString: text)
+            label.font = i == 0 ? .boldSystemFont(ofSize: 13) : .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.frame = NSRect(x: 14, y: view.bounds.height - 32 - CGFloat(i * 24), width: 184, height: 18)
+            view.addSubview(label)
+        }
+        controller.view = view
+        phasePopover.contentViewController = controller
+        phasePopover.show(relativeTo: phaseButton.bounds, of: phaseButton, preferredEdge: .minY)
+    }
+
     private func updateBarTitle() {
         if minimized {
             let snippet = currentCardText
@@ -460,7 +498,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
         } else {
-            barTitle.stringValue = "Lightfield"
+            barTitle.stringValue = sourceName.isEmpty ? "Lightfield" : "SuperA · " + sourceName
         }
     }
 
@@ -497,12 +535,15 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
         voiceButton.isHidden = compact || onVoice == nil
         voiceButton.frame = NSRect(x: replyButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
+        phaseButton.isHidden = compact
+        let neighbor = voiceButton.isHidden ? replyButton : voiceButton
+        phaseButton.frame = NSRect(x: neighbor.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
         let gripW: CGFloat = 16
         let gripH: CGFloat = 3
         dragGrip.frame = NSRect(x: padX + 2, y: round((barH - gripH) / 2), width: gripW, height: gripH)
         let titleX = dragGrip.frame.maxX + 8
-        let rightLimit = (compact ? minimizeButton.frame.minX : (voiceButton.isHidden ? replyButton.frame.minX : voiceButton.frame.minX)) - 8
-        barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(40, rightLimit - titleX), height: 16)
+        let rightLimit = (compact ? minimizeButton.frame.minX : phaseButton.frame.minX) - 8
+        barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(0, rightLimit - titleX), height: 16)
         updateBarTitle()
         styleTopBar()
         footer.isHidden = compact
@@ -554,6 +595,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         buttonInk = ink(colors.last!).withAlphaComponent(0.82)
         closeButton.contentTintColor = buttonInk
         voiceButton.contentTintColor = buttonInk
+        phaseButton.contentTintColor = buttonInk
         if !minimized { minimizeButton.contentTintColor = buttonInk }
         if !replyActive { replyButton.contentTintColor = buttonInk }
         copyButton.contentTintColor = buttonInk
@@ -581,7 +623,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                       self.replySession == session, let text = value as? String,
                       !text.isEmpty else { return }
                 self.activeQuote = String(text.prefix(240))
-                self.layoutReplyBar()
+                self.layoutFooter()
             }
         }
         openReplyBar(quote: "")
@@ -593,7 +635,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         activeQuote = String(quote.prefix(240))
         replyActive = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right.fill", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
-        layoutReplyBar()
+        layoutFooter()
         // Presentations use orderFrontRegardless without activation. Only an
         // explicit reply requests the keyboard and the native IME field editor.
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
@@ -614,7 +656,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.makeFirstResponder(nil)
         activeQuote = ""
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
-        applyExtraBottomHeight(0)
         layoutFooter()
         if let page = web {
             window.makeFirstResponder(page)
@@ -623,7 +664,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func updateReplyPlaceholder() {
         let hint = activeQuote.isEmpty
-            ? "继续追问…"
+            ? (sourceName.isEmpty ? "继续追问…" : "追问 " + String(sourceName.prefix(16)) + "…")
             : "针对选中内容追问…"
         replyInput.placeholderAttributedString = NSAttributedString(
             string: hint,
@@ -677,16 +718,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         layoutTopBar(in: pageFrame, compact: false)
     }
 
-    private func layoutReplyBar() {
-        applyExtraBottomHeight(activeQuote.isEmpty ? 0 : 30)
-        layoutFooter()
-    }
-
     private func layoutComposer(ink: NSColor) {
         replyBar.isHidden = !presented
         guard presented else { return }
         replyBar.frame = NSRect(x: 12, y: 10, width: footer.bounds.width - 24,
-                                height: Self.composerHeight + extraBottomHeight)
+                                height: Self.composerHeight + (activeQuote.isEmpty ? 0 : 30))
         replyBar.layer?.backgroundColor = ink.withAlphaComponent(0.065).cgColor
         let accent = ink == .white ? NSColor(srgbRed: 0.41, green: 0.9, blue: 0.82, alpha: 1)
                                    : NSColor(srgbRed: 0.0, green: 0.39, blue: 0.34, alpha: 1)
@@ -763,6 +799,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         expandedFrame = .zero
         edgeColors = []
         bottomColors = []
+        phasePopover.close()
+        sourceName = ""
+        sourceID = ""
         pendingStatus = nil
         heldForConversation = false
         turnStatus = nil
@@ -934,11 +973,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         prepare(width: w, height: h)
         guard let page = web else { return false }
         preparing = false
+        showSource(data["origin"] as? [String: Any] ?? [:])
         let current = generation
         failure = fallback
         self.duration = duration
-        phases = ["回答 \(request) ms", String(format: "图文校验 %.2f ms", validation)]
-        if slowPreview { phases[0] = "离线试映" }
+        phases = slowPreview ? ["离线试映"] : []
+        if !slowPreview && request > 0 { phases.append("回答 \(request) ms") }
+        phases.append(String(format: "图文校验 %.2f ms", validation))
         plain = data["plain"] as? String ?? ""
         fullPlain = plain
         renderedText = plain
@@ -990,7 +1031,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         block.scrollIntoView({block:'start'});
         return document.body.scrollHeight;
         """
-        setTurnStatus("已回复")
+        turnStatus = nil
+        layoutFooter()
         page.callAsyncJavaScript(script, arguments: ["question": question, "answer": answer],
                                  in: nil, in: .defaultClient) { [weak self, weak page] result in
             guard let self, let page, self.web === page else { return }
@@ -1012,6 +1054,15 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     // Status and composer share a native footer outside the WebKit viewport.
     private func layoutFooter() {
         guard !minimized, let page = web, let layer = footer.layer as? CAGradientLayer else { return }
+        let status = turnStatus ?? pendingStatus
+        let showRow = status != nil || !countdownText.isEmpty
+        // Keep the web viewport and top edge fixed when the status row folds.
+        let base = showRow || !presented ? Self.bottomAreaHeight : Self.composerHeight + 20
+        let target = base + (activeQuote.isEmpty ? 0 : 30) - Self.bottomAreaHeight
+        if abs(target - extraBottomHeight) > 0.5 {
+            applyExtraBottomHeight(target)
+            return
+        }
         let width = page.frame.width, height = page.frame.minY
         let colors = bottomColors.isEmpty ? [Self.loadingColor, Self.loadingColor] : bottomColors
         let left = ink(colors.first!), right = ink(colors.last!)
@@ -1030,22 +1081,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let y = presented ? height - (Self.statusHeight + 16) / 2 : round((height - 16) / 2)
         timerLabel.frame = NSRect(x: width - 14 - timerWidth, y: y, width: timerWidth, height: 16)
         timing.frame = NSRect(x: 14, y: y, width: max(0, width - 28 - timerWidth), height: 16)
-        let steps = (turnStatus ?? pendingStatus).map { [$0] } ?? phases
-        let full = steps.joined(separator: "   ·   ")
-        timing.toolTip = full
-        timing.stringValue = full
-        if timing.intrinsicContentSize.width > timing.frame.width {
-            let compact = steps.map { step in
-                step.replacingOccurrences(of: "图文校验", with: "校验")
-                    .replacingOccurrences(of: "WebKit 排版", with: "排版")
-                    .replacingOccurrences(of: "首帧采样", with: "首帧")
-                    .replacingOccurrences(of: " ms", with: "ms")
-            }
-            timing.stringValue = compact.joined(separator: " · ")
-            if timing.intrinsicContentSize.width > timing.frame.width {
-                timing.stringValue = compact.last ?? ""
-            }
-        }
+        timing.isHidden = !showRow
+        timing.stringValue = status ?? (sourceID.isEmpty ? "输入时停止倒计时" : "回复到 " + sourceName)
+        timing.toolTip = timing.stringValue
+        phaseButton.isEnabled = pendingStatus == nil && !phases.isEmpty
+        phaseButton.toolTip = (["渲染明细"] + phases).joined(separator: "\n")
     }
 
     func webView(_ page: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -1107,6 +1147,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             }
           }
         }
+        // A disclosure at the lower edge should reveal its contents on the first click.
+        b.addEventListener('toggle', e => {
+          const el = e.target;
+          if (el.tagName === 'DETAILS' && el.open) {
+            el.scrollIntoView({block: el.offsetHeight > innerHeight ? 'start' : 'nearest'});
+          }
+        }, true);
         // The answer and all text remain readable immediately. Only decorative shapes enter in sequence.
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
           const shapes=b.querySelectorAll('svg :is(path,circle,ellipse,rect,line,polyline,polygon)');

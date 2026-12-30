@@ -24,6 +24,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     var isOpen: Bool { window.isVisible }
     var onFinish: (() -> Void)?
     var onAnswer: ((String, String) -> Void)?
+    var onSource: (([String: Any]) -> Void)?
     var onStatus: ((String) -> Void)?
 
     override init() {
@@ -219,7 +220,10 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.generation == token, self.worker === process,
                               let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
-                        if let binding = event["source"] as? [String: Any] { self.source = binding }
+                        if let binding = event["source"] as? [String: Any] {
+                            self.source = binding
+                            self.onSource?(binding)
+                        }
                         if let answer = event["answer"] as? String {
                             self.append("SuperA", answer)
                             self.onAnswer?(question, answer)
@@ -258,6 +262,7 @@ extension Lightfield {
             self?.holdForConversation()
             chat?.enqueue(question, quote: quote, inlineCard: card)
         }
+        chat.onSource = { [weak self] source in self?.showSource(source) }
         chat.onStatus = { [weak self] message in self?.setTurnStatus(message) }
         chat.onAnswer = { [weak self] question, answer in
             self?.appendTurn(question: question, answer: answer)
