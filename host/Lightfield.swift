@@ -181,6 +181,12 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     private let replyBar = NSView()
+    let visualButton = NSButton()
+    private(set) var visualTurns = false
+    @objc private func toggleVisualTurns() {
+        visualTurns.toggle()
+        holdForConversation()
+    }
     private let quoteChip = NSView()
     private let quoteLabel = NSTextField(labelWithString: "")
     private let quoteClearButton = NSButton()
@@ -376,6 +382,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             replySendButton.title = "发送"
         }
 
+        visualButton.isBordered = false
+        visualButton.wantsLayer = true
+        visualButton.layer?.cornerRadius = 8
+        visualButton.target = self
+        visualButton.action = #selector(toggleVisualTurns)
+        visualButton.setAccessibilityLabel("连续图文")
+        replyBar.addSubview(visualButton)
         replyBar.addSubview(quoteChip)
         replyBar.addSubview(replyInput)
         replyBar.addSubview(replySendButton)
@@ -776,7 +789,16 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         } else {
             quoteChip.isHidden = true
         }
-        replyInput.frame = NSRect(x: padX, y: 8, width: barW - padX * 2 - sendSize - 8, height: 22)
+        let compact = barW < 360
+        let buttonW: CGFloat = compact ? 28 : 82
+        let title = compact ? (visualTurns ? "✦" : "✧") : (visualTurns ? "✦ 图文已开" : "✧ 连续图文")
+        visualButton.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: visualTurns ? accent : ink.withAlphaComponent(0.72)])
+        visualButton.layer?.backgroundColor = (visualTurns ? accent : ink).withAlphaComponent(visualTurns ? 0.15 : 0.06).cgColor
+        visualButton.toolTip = visualTurns ? "关闭连续图文，恢复原文追问" : "连续图文 · 后续追问附带排版要求，可能增加用量"
+        visualButton.frame = NSRect(x: barW - padX - sendSize - buttonW - 7, y: 7, width: buttonW, height: 24)
+        replyInput.frame = NSRect(x: padX, y: 8, width: max(24, visualButton.frame.minX - padX - 6), height: 22)
         replySendButton.frame = NSRect(x: barW - padX - sendSize, y: 7, width: sendSize, height: sendSize)
     }
 
@@ -834,6 +856,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         phasePopover.close()
         sourceName = ""
         sourceID = ""
+        visualTurns = false
         pendingStatus = nil
         heldForConversation = false
         turnStatus = nil
@@ -1070,13 +1093,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         layoutFooter()
     }
 
-    func appendTurn(question: String, answer: String) {
+    func appendTurn(question: String, answer: String, visual: [Any]? = nil) {
         guard let page = web, presented else { return }
         // The original document, selection, window, and any draft stay alive.
         // Both arguments are data. Never evaluate model output as HTML or JS.
         let edge = bottomColors.first ?? Self.loadingColor
         let rgb = [edge.redComponent, edge.greenComponent, edge.blueComponent].map { Int($0 * 255) }
-        let args: [String: Any] = ["question": question, "answer": answer,
+        let args: [String: Any] = ["question": question, "answer": answer, "visual": visual ?? [],
                                    "dark": ink(edge) == .white, "rgb": rgb]
         turnStatus = nil
         layoutFooter()
