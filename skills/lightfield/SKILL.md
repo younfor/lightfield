@@ -30,13 +30,15 @@ triggers:
 
 ## 常用命令
 
+图文画布和 Markdown 卡片默认常驻，可点 × 关闭。发卡时省略 `--duration`，仅在用户需要定时关闭时指定秒数（如 `--duration 120`）。内置 `--preview` 试映仍默认显示 10 秒。
+
 ### 1. Lightfield 桌面 HTML + SVG 画布（`render`）
 ```bash
 # 查看内置慢速试映（0.1s 轮廓 → 1.1s 正文 → 2.3s 水纹与锦鲤 → 10s 自动收起）
 lightfield-cli render --preview --slow
 
 # 现场设计静态 HTML + 内联 SVG 直接渲染到桌面
-cat <<'HTML' | lightfield-cli render --width 760 --height 320 --duration 20 --plain "控制面与数据面分离" --stdin
+cat <<'HTML' | lightfield-cli render --width 760 --height 320 --plain "控制面与数据面分离" --stdin
 <div style='height:320px;padding:34px 40px;border-radius:26px;color:#f4f7fb;background:linear-gradient(135deg,#0f293a,#154c5e);overflow:hidden'>
   <div style='font-size:13px;letter-spacing:2px;color:#8ee5d4'>ARCHITECTURE</div>
   <div style='font:600 30px/1.35 PingFang SC;margin-top:12px'>{{answer}}</div>

@@ -78,6 +78,28 @@ class TestLightfieldSanitizer(unittest.TestCase):
 
 
 class TestCanvasRouting(unittest.TestCase):
+    def test_card_timeouts(self):
+        import runpy
+        from unittest.mock import Mock, patch
+
+        main = runpy.run_path(str(CLI_PATH))['main']
+        for args, seconds in [
+            (['render', '<div>Hello</div>'], 0),
+            (['lightfield', '-d', '45', '<div>Hello</div>'], 45),
+            (['render', '--preview'], 10),
+            (['render', '--preview', '-d', '45'], 45),
+            (['render', '--preview', '-d', '0'], 0),
+            (['card', 'Hello'], 0),
+            (['card', '-d', '30', 'Hello'], 30),
+            (['toast', 'Hello'], 10),
+            (['draw', '--items', '[{"type":"circle","xy":[50,50]}]'], 18),
+        ]:
+            ipc = Mock(return_value={'ok': True})
+            with self.subTest(args=args), patch.dict(main.__globals__, dispatch_ipc=ipc,
+                                                   _card_origin=dict, _print_result=lambda _: 0):
+                self.assertEqual(main(args), 0)
+                self.assertEqual(ipc.call_args.args[0]['duration'], seconds)
+
     def test_legacy_and_interactive_hosts(self):
         import runpy
         from unittest.mock import Mock, patch
@@ -144,6 +166,14 @@ class TestStandaloneLightfieldE2E(unittest.TestCase):
                 wait_for(lightfieldCountdown='2 秒后关闭')
                 command('render', '--preview', '--duration', '0')
                 command('card', '--sticky', 'Pinned')
+                wait_for(lightfieldActive=True, lightfieldCountdown='',
+                         overlayVisible=True, cardCountdown='')
+                command('render', '--preview', '--duration', '2')
+                wait_for(lightfieldCountdown='2 秒后关闭')
+                command('card', '--duration', '2', 'Temporary')
+                wait_for(cardCountdown='2 秒后关闭')
+                command('render', '<div>Persistent answer</div>')
+                command('card', 'Persistent card')
                 time.sleep(2.2)
                 wait_for(lightfieldActive=True, lightfieldCountdown='',
                          overlayVisible=True, cardCountdown='')

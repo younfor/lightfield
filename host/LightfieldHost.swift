@@ -366,7 +366,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
             canvasChat.bind(obj["superaSource"] as? [String: Any])
             if forwardReplyOnly { lightfield.onVoice = nil }
             else { lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) } }
-            let duration = max(0, min(300, (obj["duration"] as? NSNumber)?.intValue ?? 18))
+            let duration = max(0, min(300, (obj["duration"] as? NSNumber)?.intValue ?? 0))
             let slow = (obj["slow"] as? Bool) ?? false
             var data: [String: Any] = [
                 "html": (obj["html"] as? String) ?? "",
@@ -430,7 +430,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "action": "draw",
                 "items": [item],
                 "sticky": (obj["sticky"] as? Bool) ?? false,
-                "duration": (obj["duration"] as? NSNumber)?.intValue ?? 18,
+                "duration": (obj["duration"] as? NSNumber)?.intValue ?? 0,
                 "replace": (obj["replace"] as? Bool) ?? true,
                 "animate": (obj["animate"] as? Bool) ?? true,
             ]
