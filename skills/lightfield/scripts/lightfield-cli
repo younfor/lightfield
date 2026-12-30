@@ -23,8 +23,6 @@ import socket
 import subprocess
 import sys
 import time
-import re
-from urllib.parse import urlsplit
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve()
@@ -68,6 +66,7 @@ HOST_SWIFT_FILES = (
     'OverlayCanvas.swift',
     'NotesWindow.swift',
     'Captions.swift',
+    'CardOrigin.swift',
     'Lightfield.swift',
     'TurnLayout.swift',
     'CardConversation.swift',
@@ -214,7 +213,7 @@ def dispatch_ipc(
                         'toastVisible', 'conversationOpen', 'voiceActive', 'cardTalkAvailable')
                 if (auto_start and payload['op'] in ('lightfield_prepare', 'lightfield', 'card')
                         and host and host.get('mode') == 'standalone' and host.get('livingReplies')
-                        and not host.get('cardOriginNavigation')
+                        and not host.get('multiClientOrigins')
                         and all(host.get(key) is False for key in busy)):
                     if (_send_unix(overlay_sock, {'op': 'quit'}) or {}).get('ok'):
                         for _ in range(40):
@@ -263,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--standalone', action='store_true', help='Always use standalone lightfield-host (ignore running SkyDive)')
     p.add_argument('--socket', default='', help='Explicit standalone Unix socket path')
     p.add_argument('--control-socket', default='', help='Explicit live SkyDive control socket path')
-    p.add_argument('--source-url', default='', help='Original session link (HTTPS or codex://threads/<UUID>)')
+    p.add_argument('--source-url', default='', help='Original session link (HTTPS, Codex thread or Claude chat/code link)')
     p.add_argument('--supera-source', default='', help=argparse.SUPPRESS)
     p.add_argument('--supera-session', default=os.getenv('SUPERA_SESSION_ID', ''),
                    help='Exact source SuperA session id for card follow-ups')
@@ -340,15 +339,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _card_origin():
     from lib.card_source import from_terminal
+    from lib.card_navigation import process
 
     issued_at = int(time.time() * 1000)
     pid = os.getppid()
-    parents = []
+    parents, chain = [], []
     while pid > 1 and len(parents) < 16:
         parents.append(pid)
         try:
-            pid = int(subprocess.check_output(['/bin/ps', '-p', str(pid), '-o', 'ppid='],
-                                              stderr=subprocess.DEVNULL, timeout=0.15))
+            pid, info = process(pid)
+            chain.append(info)
         except (ValueError, OSError, subprocess.SubprocessError):
             break
     try:
@@ -357,25 +357,7 @@ def _card_origin():
             return source
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    return {'parents': parents, 'issuedAt': issued_at} if parents else {}
-
-
-def _source_url(explicit, source):
-    # Keep issuer metadata separate from the destination of a follow-up.
-    link = explicit or ('' if source.get('id') else os.getenv('LIGHTFIELD_SOURCE_URL', ''))
-    thread = os.getenv('CODEX_THREAD_ID', '')
-    pattern = r'codex://threads/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-    if not link:
-        candidate = 'codex://threads/' + thread
-        return candidate if not source.get('id') and re.fullmatch(pattern, candidate) else ''
-    if re.fullmatch(pattern, link):
-        return link
-    if (len(link.encode()) <= 2048 and link.startswith('https://')
-            and not re.search(r'[\s\\\x00-\x1f\x7f]', link)):
-        parsed = urlsplit(link)
-        if parsed.hostname and parsed.username is None and parsed.port != 0:
-            return link
-    raise ValueError('invalid source URL')
+    return {'parents': parents, 'issuedAt': issued_at, '_chain': chain} if parents else {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -395,12 +377,13 @@ def main(argv: list[str] | None = None) -> int:
             source['createdAt'] = args.supera_created_at
     elif args.command in ('card', 'render', 'lightfield') and not getattr(args, 'dismiss', False):
         source = _card_origin()
-    source_url = ''
+    source_url, native_origin = '', {}
     if args.command in ('card', 'render', 'lightfield') and not getattr(args, 'dismiss', False):
         try:
-            source_url = _source_url(args.source_url, source)
+            from lib.card_navigation import resolve
+            source_url, native_origin = resolve(source, source.pop('_chain', []), args.source_url)
         except ValueError:
-            return _print_result({'ok': False, 'error': '原会话链接须为 HTTPS 或 codex://threads/<UUID>'})
+            return _print_result({'ok': False, 'error': '请提供有效的 HTTPS、Codex 线程或 Claude 会话链接'})
     if 'port' not in source and os.getenv('SUPERA_PORT','').isdigit():
         source['port'] = int(os.environ['SUPERA_PORT'])
     control_sock = pathlib.Path(args.control_socket).expanduser() if args.control_socket else SKYDIVE_CONTROL_SOCK
@@ -472,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
             })
         payload = {
             'op': 'lightfield', 'superaSource': source, 'sourceURL': source_url,
+            'nativeOrigin': native_origin,
             'lightfield': fields['lightfield'],
             'duration': max(0, min(300, args.duration or 0)),
             'slow': bool(args.slow),
@@ -486,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             return _print_result({'ok': False, 'error': '卡片正文不能为空'})
         payload: dict[str, Any] = {
             'op': 'card', 'superaSource': source, 'sourceURL': source_url,
+            'nativeOrigin': native_origin,
             'text': body,
             'position': args.position,
             'color': args.color,
