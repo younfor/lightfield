@@ -83,6 +83,10 @@ class CardTurns(unittest.TestCase):
         self.assertEqual(service.plans[-1]['text'], '展开')
         self.assertEqual(len(service.sends), 3)
 
+    def test_visual_question_is_visible_text_only(self):
+        result = visual_reply('说明\n\x60\x60\x60lightfield\n<div><span data-lf-ask="ignore">追问</span></div>\n\x60\x60\x60')
+        self.assertEqual(result['visual'][2][0], ['span', {'data-lf-ask':''}, ['追问']])
+
     def test_bad_visual_preserves_answer(self):
         for code in ['<div>未闭合','<script>x</script>', '<div onclick="bad()"/>',
                      '<div style="background:url(x)"/>','<svg><foreignObject/></svg>',

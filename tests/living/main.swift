@@ -15,12 +15,51 @@ card.onReply = { _,_,_,_ in check(false, "unexpected send") }
 card.onDisplay = { _ in
     let page = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
     let input = card.footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
-    func click() {
-        let point = page.convert(NSPoint(x: 60, y: page.isFlipped ? 36 : page.bounds.height-36), to: nil)
+    func click(_ x: CGFloat = 60, _ y: CGFloat = 36) {
+        let point = page.convert(NSPoint(x: x, y: page.isFlipped ? y : page.bounds.height-y), to: nil)
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let e = NSEvent.mouseEvent(with:kind, location:point, modifierFlags:[], timestamp:ProcessInfo.processInfo.systemUptime,
                 windowNumber:card.window.windowNumber, context:nil, eventNumber:1, clickCount:1, pressure:1)!
             card.window.sendEvent(e)
+        }
+    }
+    func checkProposals() {
+        let answer = """
+        ## 推荐方案
+        1. **检查 <code>**
+           - 看 [demo.py](file:///tmp/demo.py)。
+           - 保留所有说明。
+        2. **保留引用**
+           - 第二项说明。
+        最后一段也要显示。
+        """
+        card.appendTurn(question:"具体怎么做", answer:answer)
+        after(0.35) {
+            page.evaluateJavaScript("""
+            (()=>{const grid=document.querySelector('.lf-grid');
+            if(!grid || grid.children.length!==2 || grid.scrollWidth>grid.clientWidth+1) return [];
+            const first=grid.firstElementChild;
+            first.querySelector('summary').click();
+            const next=grid.lastElementChild;
+            if (!first.querySelector('details').open || !first.innerText.includes('保留所有说明') ||
+                first.innerText.includes('file:///tmp') || !grid.nextElementSibling.innerText.includes('最后一段') ||
+                next.offsetTop<=first.offsetTop) return [];
+            const chip=next.querySelector('[data-lf-ask]');
+            chip.scrollIntoView({block:'center'});
+            const r=chip.getBoundingClientRect();
+            return [r.x+r.width/2,r.bottom-6]})()
+            """) { value, _ in
+                guard let point = value as? [NSNumber], point.count == 2 else { check(false,"proposal layout"); return }
+                click(CGFloat(point[0].doubleValue), CGFloat(point[1].doubleValue))
+                after(0.3) {
+                    check(input.stringValue=="我的草稿" && card.editingReply, "quoted chip keeps draft")
+                    let chips = input.superview!.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
+                    check(chips.contains { $0.stringValue=="「保留引用」" }, "quoted exact topic")
+                    print("PASS responsive disclosure, local file label and item-specific quote")
+                    card.dismiss()
+                    exit(0)
+                }
+            }
         }
     }
     after(0.15) {
@@ -60,8 +99,7 @@ card.onDisplay = { _ in
                             check(result as? Bool == true, "folding, scales, code safety and same document")
                             check(card.currentCardText.contains(answer) && input.stringValue=="我的草稿", "original source retained")
                             print("PASS native suggestion, manual draft, structured turns, history, safe literal text")
-                            card.dismiss()
-                            exit(0)
+                            checkProposals()
                         }
                     }
                 }
