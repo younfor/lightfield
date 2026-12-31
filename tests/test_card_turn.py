@@ -133,3 +133,65 @@ class CardTurns(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout.splitlines()[-1]), {'answer':'新回复'})
             finally:
                 server.shutdown()
+
+    def test_new_card_session_defaults_to_claude_with_deepseek_model(self):
+        cli_path = Path(os.environ.get('LIGHTFIELD_SUPERA_CLI') or
+                        Path.home() / 'personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli')
+        if not cli_path.is_file():
+            self.skipTest('personal SuperA CLI not installed')
+        import runpy
+        cli_mod = runpy.run_path(str(cli_path))
+        plans = []
+        created = dict(id='t9', createdAt=90, harness='claude')
+
+        def fake_http(base, method, path, payload=None, **kwargs):
+            if path == '/api/sessions':
+                return 200, {
+                    'defaultCwd': '/tmp/work',
+                    'sessions': [],
+                    'harnesses': [
+                        {'id': 'codex', 'available': True},
+                        {'id': 'antigravity', 'available': True},
+                        {'id': 'claude', 'available': True},
+                    ],
+                }
+            if path.startswith('/api/claude/models'):
+                return 200, {
+                    'defaultModel': 'flux-gemini',
+                    'models': [
+                        {'id': 'flux-gemini', 'label': 'gemini-4-neon'},
+                        {'id': 'flux-deepseek-v41', 'label': 'deepseek-v4-1-flash-1214'},
+                    ],
+                }
+            if path == '/api/route/plan':
+                plans.append(payload)
+                return 200, {'action': 'create', 'routeId': 'r-cc'}
+            if path == '/api/route/dispatch':
+                return 200, {'session': created, 'delivery': 'sent'}
+            if path.endswith('/chat'):
+                return 200, {
+                    'status': 'ready',
+                    'messages': [
+                        {'role': 'user', 'id': 'u-cc', 'text': plans[-1]['text']},
+                        {'role': 'assistant', 'text': '来自 CC + deepseek 的回复'},
+                    ],
+                }
+            raise AssertionError(path)
+
+        events = []
+        stub_cli = {
+            **cli_mod,
+            '_http_json': fake_http,
+            '_fetch_inventory': lambda base: fake_http(base, 'GET', '/api/sessions'),
+        }
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ('SUPERA_DEFAULT_HARNESS', 'SUPERA_CLAUDE_MODEL', 'SUPERA_DEFAULT_MODEL', 'SUPERA_MODEL')
+        }
+        from unittest.mock import patch
+        with patch.dict(os.environ, clean_env, clear=True):
+            turn(stub_cli, {'question': '展开说说', 'card': '参考卡片'},
+                 lambda **item: events.append(item), wait=lambda _: None)
+        self.assertEqual(plans[0]['defaultHarness'], 'claude')
+        self.assertEqual(plans[0]['initialModel'], 'flux-deepseek-v41')
+        self.assertEqual(events[-1], {'answer': '来自 CC + deepseek 的回复'})
