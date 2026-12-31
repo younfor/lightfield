@@ -30,6 +30,8 @@ card.onDisplay = { _ in
     after(1.7) {
         check(chat.testTranscript.contains("答复一"), "pause auto-send")
         check(chat.listening, "continuous listening")
+        let input = card.footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
+        check(input.placeholderAttributedString?.string == "追问 t1…", "updated destination after binding")
         chat.testVoice.receive("第二句", final: true)
         after(0.7) {
             check(chat.testTranscript.contains("答复二"), "bound second turn")

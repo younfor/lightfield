@@ -4,7 +4,7 @@
 
 - **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**展示无需麦克风、录屏权限或 API Key**，空闲 5 分钟自动退出。
 - **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；文字超出预设高度时自动增高，超过屏幕可用空间时在正文内滚动。正文为空或横向溢出时回退纯文本。
-- **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
+- **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，完成后点顶栏时钟查看分阶段耗时。
 - **原会话追问**。画布和卡片由 Lightfield 独立显示。即使 SkyDive 在线，打字、引用和语音追问也直接送到 SuperA。图文回复追加在原卡内，Markdown 卡原位更新。
 
 ## 快速安装（CLI + Universal Agent Skill）
@@ -19,7 +19,7 @@ cd lightfield
 - `~/.local/bin/lightfield-cli`
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
-图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在渲染耗时旁显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。图文卡默认显示追问框，渲染耗时在上方单独一行。弹出时不抢焦点，点输入框或按 ⌘K 开始追问才取消倒计时。按 Esc 退出编辑，输入框仍然可见。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
+图文画布和 Markdown 卡片默认常驻，点 × 关闭。需要定时关闭时加 `--duration 120`，画布底栏会在输入框上方显示倒计时，Markdown 卡片单独显示倒计时。最后 5 秒变为橙色。图文卡默认显示追问框，已知来源时显示会话名或编号。省略 `render --height` 时从 100 像素起按内容增高。弹出时不抢焦点，点输入框或按 ⌘K 开始追问才取消倒计时。按 Esc 退出编辑，输入框仍然可见。内置 `render --preview` 试映默认显示 10 秒，加 `--duration 0` 可常驻。
 
 ## 不启动 SkyDive 也能追问
 

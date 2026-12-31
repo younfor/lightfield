@@ -19,7 +19,7 @@ func display() {
     <div style="font:14px/1.7 'PingFang SC';opacity:.78;margin-top:6px">拖动顶栏移动，选中文字后按 ⌘C 复制。</div>
     <div style="margin-top:15px;width:70%;height:4px;background:#4fc8ac;border-radius:2px"></div></div>
     """
-    card.show(["html":html, "plain":"一张完整的画布", "width":width, "height":index == 0 ? 238 : 154, "requestMs":0, "validationMs":0.0],
+    card.show(["origin":index == 0 ? ["id":"t7","title":"SkyDive"] : [:], "html":html, "plain":"一张完整的画布", "width":width, "height":index == 0 ? 238 : 154, "requestMs":0, "validationMs":0.0],
               duration:index == 2 ? 0 : 35, fallback:{ check(false, "fallback") })
 }
 card.onDisplay = { _ in
@@ -32,13 +32,23 @@ card.onDisplay = { _ in
     let label = fields[0], timer = fields[1]
     check(timer.isHidden == (index == 2), "timer visibility")
     check(index == 2 || timer.stringValue.hasSuffix("秒后关闭"), "countdown")
-    check(label.toolTip?.contains("WebKit 排版") == true, "all phases available")
+    check(card.phaseButton.toolTip?.contains("WebKit 排版") == true, "all phases available")
     check(!label.frame.intersects(timer.frame) && label.frame.midY == timer.frame.midY, "one row")
     check(footer.bounds.contains(label.frame) && footer.bounds.contains(timer.frame), "fields inside footer")
     let input = footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
     let composer = input.superview!
     check(!card.editingReply && !input.isHiddenOrHasHiddenAncestor, "visible before first click")
-    check(input.placeholderAttributedString?.string == "继续追问…", "reply placeholder")
+    check(input.placeholderAttributedString?.string == (index == 0 ? "追问 SkyDive…" : "继续追问…"), "source resets")
+    let title = bar.subviews.compactMap { $0 as? NSTextField }.first!
+    if index == 0 {
+        check(title.stringValue == "SuperA · SkyDive", "source label")
+        card.phaseButton.performClick(nil)
+        check(NSApp.windows.contains { $0.isVisible && $0 !== card.window && $0.contentView != nil }, "popover visible")
+        card.phaseButton.performClick(nil)
+        card.showSource(["id":"t8"])
+        check(input.placeholderAttributedString?.string == "追问 t8…", "rebound source")
+    }
+    check(label.isHidden == timer.isHidden, "no persistent timing row")
     let fills = (footer.layer as! CAGradientLayer).colors as! [CGColor]
     let bottom = NSColor(cgColor: fills.first!)!.usingColorSpace(.sRGB)!
     if index == 3 {
@@ -49,7 +59,7 @@ card.onDisplay = { _ in
     check((label.textColor!.usingColorSpace(.sRGB)!.redComponent < 0.5) == (index == 1), "footer contrast")
     func verify() {
         check(!composer.isHidden && footer.bounds.contains(composer.frame), "composer inside footer")
-        check(!label.isHidden && label.frame.minY >= composer.frame.maxY, "status above composer")
+        check(label.isHidden || label.frame.minY >= composer.frame.maxY, "status above composer")
         check(composer.bounds.contains(input.frame), "input bounds")
         check(!footer.isHidden && footer.frame.minY == 0, "footer visible")
         check(footer.frame.maxY == page.frame.minY && footer.frame.minX == page.frame.minX &&
@@ -69,7 +79,7 @@ card.onDisplay = { _ in
         }
         let tint = card.closeButton.contentTintColor!.usingColorSpace(.sRGB)!
         check((tint.redComponent < 0.5) == (index == 1), "contrast")
-        for button in [card.replyButton,card.copyButton,card.minimizeButton,card.closeButton] {
+        for button in [card.phaseButton,card.replyButton,card.copyButton,card.minimizeButton,card.closeButton] {
             check(bar.bounds.contains(button.frame) && !button.isHidden, "button bounds")
             check(root.hitTest(bar.convert(NSPoint(x:button.frame.midX,y:button.frame.midY),to:root)) === button, "button hit")
         }
@@ -79,17 +89,17 @@ card.onDisplay = { _ in
     card.minimize()
     check(card.minimized && footer.isHidden && layer.maskedCorners.rawValue == 15 && page.isHidden, "pill")
     card.restore()
-    check(timer.isHidden && !label.isHidden, "no stale timer after restoring")
+    check(timer.isHidden && label.isHidden, "no stale timer after restoring")
     verify()
     card.openReplyBar(quote:"")
-    check(!label.isHidden && timer.isHidden && footer.frame.height == 76, "inline reply")
+    check(label.isHidden && timer.isHidden && footer.frame.height == 58, "inline reply")
     verify()
     card.openReplyBar(quote:"引用")
-    check(footer.frame.height == 106, "inline quote")
+    check(footer.frame.height == 88, "inline quote")
     verify()
     card.closeReplyBar()
     verify()
-    check(!label.isHidden && footer.frame.height == 76, "restored footer")
+    check(label.isHidden && footer.frame.height == 58, "restored footer")
     page.evaluateJavaScript("""
       (()=>{const el=document.body.firstElementChild;
       return Math.abs(el.getBoundingClientRect().bottom-innerHeight)<1 &&

@@ -70,6 +70,12 @@ class CardTurns(unittest.TestCase):
         self.assertEqual(service.plans[0]['text'], '展开')
         self.assertNotIn('createOnly', service.plans[0])
 
+    def test_title_is_only_presentation_metadata(self):
+        service = Fixture([OTHER, dict(SOURCE, title='renamed')])
+        bound = service.run(source=dict(SOURCE, title='t71'))[0]['source']
+        self.assertEqual((bound['id'], bound['title']), ('t7', 'renamed'))
+        self.assertEqual(service.plans[0]['currentSessionId'], 't7')
+
     def test_recycled_or_missing_id_creates_once_then_reuses(self):
         service = Fixture([OTHER, dict(SOURCE, createdAt=99)])
         bound = service.run(source=SOURCE)[0]['source']

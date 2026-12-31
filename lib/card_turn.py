@@ -133,7 +133,13 @@ def turn(cli, data, output=emit, wait=time.sleep):
         raise ValueError('原会话身份已变化，请检查 SuperA，未自动重发')
     if not bound['createdAt']:
         raise ValueError('无法确认回执，请在 SuperA 核对')
-    output(source=dict(bound, port=port))
+    binding = dict(bound, port=port)
+    title = target.get('title') or (session or {}).get('title')
+    if not title and session:
+        title = source.get('title')
+    if isinstance(title, str) and title.strip():
+        binding['title'] = title.strip()[:80]
+    output(source=binding)
     # Only the server's explicit unsent Codex startup draft may be resumed.
     # Keep its route ID and require a ready, empty, unchanged native thread.
     if (not session and receipt.get('delivery') == 'draft' and

@@ -47,7 +47,7 @@ card.onDisplay = { _ in
     }
     app.postEvent(mouse(.leftMouseUp), atStart: true)
     card.window.sendEvent(mouse(.leftMouseDown))
-    check(card.countdownText.isEmpty && !status.isHidden, "timer pauses while editing")
+    check(card.countdownText.isEmpty && status.isHidden, "timer pauses while editing")
     check(card.editingReply, "immediate keyboard focus")
     card.closeReplyBar()
     after(0.15) {
