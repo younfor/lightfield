@@ -74,10 +74,16 @@ def turn(cli, data, output=emit, wait=time.sleep):
             raise ValueError('无法确认发卡会话，请检查 SuperA')
         source = found.get('source') or {}
     session = original(inv['sessions'], source)
+    # A live terminal whose tool changed must not silently switch conversations.
+    if not session and source.get('id') and any(
+            s.get('id') == source['id'] and s.get('createdAt') == source.get('createdAt')
+            and s.get('state') not in ('finished', 'exited') for s in inv['sessions']):
+        raise ValueError('原会话的工具已变更，未发送')
     text = question
     if data.get('quote'):
         text += '\n\n引用：' + data['quote'][:240]
     old = set()
+    original_thread = None
     http = cli['_http_json']
     def read(sid):
         return http(base, 'GET', '/api/sessions/' + quote(sid, safe='') + '/chat', timeout=6)
@@ -86,8 +92,10 @@ def turn(cli, data, output=emit, wait=time.sleep):
         if not session.get('createdAt') or not session.get('harness'):
             raise ValueError('无法核对会话身份，未发送')
         code, view = read(session['id'])
-        if code == 200:
-            old = {m.get('id') for m in view.get('messages', []) if m.get('role') == 'user'}
+        if code != 200 or view.get('status') in ('unavailable', 'approval'):
+            raise ValueError('暂时无法读取原会话，请检查 SuperA，未发送')
+        original_thread = view.get('threadId')
+        old = {m.get('id') for m in view.get('messages', []) if m.get('role') == 'user'}
         plan.update(currentOnly=True, currentSessionId=session['id'],
                     currentCreatedAt=session['createdAt'], currentHarness=session['harness'],
                     currentRevision=session.get('revision') or '', defaultHarness=session['harness'])
@@ -121,6 +129,8 @@ def turn(cli, data, output=emit, wait=time.sleep):
     if code != 200 or not target.get('id') or (session and target['id'] != session['id']):
         raise ValueError('投递结果未知，请在 SuperA 核对，未自动重发')
     bound = identity(target if target.get('createdAt') else session or target)
+    if session and bound != identity(session):
+        raise ValueError('原会话身份已变化，请检查 SuperA，未自动重发')
     if not bound['createdAt']:
         raise ValueError('无法确认回执，请在 SuperA 核对')
     output(source=dict(bound, port=port))
@@ -146,13 +156,19 @@ def turn(cli, data, output=emit, wait=time.sleep):
     if receipt.get('delivery') != 'sent':
         raise ValueError('SuperA 未确认发送，请检查会话中的草稿或授权')
     output(sent=True)
-    for _ in range(120):
-        wait(1)
+    # Long-running coding turns often outlast two minutes. Poll less often
+    # after the initial interaction. Closing this card terminates the worker.
+    for attempt in range(315):
+        wait(1 if attempt < 20 else 3)
         code, view = read(target['id'])
         if code != 200:
             if code in (403, 404):
                 break
             continue
+        if original_thread and view.get('threadId') and original_thread != view['threadId']:
+            raise ValueError('对话已切换，请在 SuperA 查看原回复')
+        if view.get('status') == 'unavailable':
+            raise ValueError('会话暂时不可用，请在 SuperA 查看')
         if view.get('status') == 'approval':
             raise ValueError('消息已送达，请在 SuperA 中确认授权')
         answer = answer_for(view.get('messages', []), text, old)

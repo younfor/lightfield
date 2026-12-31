@@ -54,6 +54,14 @@ final class AnnotationOverlay: NSObject {
     private var activeStrokeLayer: CAShapeLayer?
     private let countdown = DismissCountdown()
     var countdownText: String { countdown.visibleText }
+    func updateCard(question: String, answer: String) {
+        guard let index = items.indices.last, items[index]["type"] as? String == "callout" else { return }
+        items[index]["title"] = String(question.prefix(48))
+        items[index]["text"] = answer
+        isSticky = true
+        render(animate: false)
+    }
+
     func holdForConversation() { countdown.cancel() }
     private var sequence: Int = 0
 

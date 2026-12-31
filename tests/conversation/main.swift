@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 // Only in CARD_CHAT_CHECKS. Fake recognition and an isolated stdin fixture,
 // no permission prompts, audio, network, clipboard, accounts or real conversations.
@@ -17,10 +18,11 @@ func open() {
     chat.testVoice.simulateStart()
 }
 card.onVoice = open
-card.onEndConversation = { chat.close() }
+card.connectReplies(to: chat)
 card.onDisplay = { _ in
     check(!chat.listening && !chat.isOpen, "passive presentation")
     check(!card.voiceButton.isHidden && card.voiceButton.frame.maxX < card.replyButton.frame.minX, "voice button")
+    let original = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
     card.voiceButton.performClick(nil)
     check(chat.isOpen && chat.listening, "explicit start")
     chat.testVoice.receive("第", final: false)
@@ -31,6 +33,8 @@ card.onDisplay = { _ in
         chat.testVoice.receive("第二句", final: true)
         after(0.7) {
             check(chat.testTranscript.contains("答复二"), "bound second turn")
+            check(card.currentCardText.contains("答复一") && card.currentCardText.contains("答复二"),
+                  "voice replies rendered in card")
             chat.testVoice.receive("不能发送", final: false)
             let end = chat.window.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "结束对话" }
             end?.performClick(nil)
@@ -38,18 +42,29 @@ card.onDisplay = { _ in
             chat.testVoice.receive("迟到的识别结果", final: true)
             after(1.35) {
                 check(!chat.testTranscript.contains("不能发送") && !chat.testTranscript.contains("迟到"), "discard stale voice")
-                open()
-                card.minimize()
-                check(!chat.listening && !chat.isOpen, "minimize stops voice")
-                card.restore()
-                open()
-                card.dismiss()
-                check(!chat.listening && !chat.isOpen, "dismiss stops voice")
-                print("PASS two turns, pause, manual close, stale callback, minimize, dismiss")
-                exit(0)
+                card.onReply?("sideask", "第三句", "引用", card.currentCardText)
+                check(!chat.isOpen, "inline reply must not open a chat window")
+                after(0.8) {
+                    check(card.currentCardText.contains("答复三"), "inline answer")
+                    original.evaluateJavaScript("document.body.innerText.includes('答复三') && !document.querySelector('script')") { value, _ in
+                        check(value as? Bool == true && original.window === card.window, "same page with literal reply")
+                        finish()
+                    }
+                }
             }
         }
     }
+}
+func finish() {
+    open()
+    card.minimize()
+    check(!chat.listening && !chat.isOpen, "minimize stops voice")
+    card.restore()
+    open()
+    card.dismiss()
+    check(!chat.listening && !chat.isOpen, "dismiss stops voice")
+    print("PASS two turns, pause, manual close, stale callback, minimize, dismiss")
+    exit(0)
 }
 after(0.05) {
     card.show(["html":"<div style='height:140px;background:#102131;color:white;padding:24px'>Lightfield · 离线对话测试</div>",

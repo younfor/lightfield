@@ -10,8 +10,7 @@ Renders:
 
 Works completely standalone via the cached lightweight native Swift host
 (`lightfield-host`, opt-in dictation, zero screen-recording permission, zero API keys,
-auto-exits when idle), and automatically reuses a running SkyDive desktop
-instance (`~/.local/state/skydive/control.sock`) when compatible.
+auto-exits when idle). Cards stay on this host. Other tools can reuse SkyDive.
 """
 from __future__ import annotations
 
@@ -198,24 +197,18 @@ def dispatch_ipc(
     auto_start: bool = True,
     idle_timeout: int = 300,
 ) -> dict[str, Any]:
-    # An old SkyDive can accept the canvas while disabling selection on SVG
-    # and rejecting disclosure markup. Keep prepare/render/dismiss together.
-    if not standalone and control_sock == SKYDIVE_CONTROL_SOCK and payload['op'] in (
-        'lightfield_prepare', 'lightfield', 'lightfield_dismiss', 'clear',
-    ):
-        live = _send_unix(control_sock, {'op': 'status'}, timeout=0.5)
-        if live and not live.get('lightfieldInteractive'):
-            if payload['op'] in ('clear', 'lightfield_dismiss'):
-                overlay = _send_unix(overlay_sock, {'op': 'status'}) or {}
-                if overlay.get('lightfieldActive') or overlay.get('lightfieldPreparing'):
-                    dismissed = _send_unix(overlay_sock, {'op': 'lightfield_dismiss'})
-                    if payload['op'] == 'lightfield_dismiss' and dismissed:
-                        return dismissed
-            else:
-                standalone = True
-                payload = dict(payload, forwardReplyOnly=True)
-        elif live is None:
+    # A card has one owner for its entire lifetime. A live SkyDive can still
+    # serve annotations and notifications, but cannot relay a card turn.
+    if control_sock == SKYDIVE_CONTROL_SOCK:
+        if payload['op'] in ('lightfield_prepare', 'lightfield', 'lightfield_dismiss', 'card'):
             standalone = True
+            if overlay_sock == OVERLAY_SOCK and payload['op'] != 'lightfield_dismiss':
+                host = _send_unix(overlay_sock, {'op': 'status'}, timeout=1)
+                if host and not host.get('directCardReplies'):
+                    return {'ok': False, 'error': '请重启旧版 Lightfield 宿主，避免追问被转发'}
+        elif payload['op'] == 'clear' and not standalone:
+            local = _send_unix(overlay_sock, payload)
+            return _send_unix(control_sock, payload) or local or {'ok': True, 'note': 'already_idle'}
     if not standalone:
         res = _send_unix(control_sock, payload)
         if res is not None:
@@ -330,8 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _card_origin():
-    # No command lines, names or environment lookups. Hand off only this
-    # invocation's ancestry, resolved lazily at the first actual question.
+    from lib.card_source import from_terminal
+
+    issued_at = int(time.time() * 1000)
     pid = os.getppid()
     parents = []
     while pid > 1 and len(parents) < 16:
@@ -341,7 +335,13 @@ def _card_origin():
                                               stderr=subprocess.DEVNULL, timeout=0.15))
         except (ValueError, OSError, subprocess.SubprocessError):
             break
-    return {'parents': parents, 'issuedAt': int(time.time() * 1000)} if parents else {}
+    try:
+        source = from_terminal(parents, issued_at)
+        if source:
+            return source
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return {'parents': parents, 'issuedAt': issued_at} if parents else {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -381,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             'ok': True,
             'skydive_running': live is not None,
             'standalone_running': standalone is not None,
-            'canvas_mode': 'skydive' if live and (args.control_socket or live.get('lightfieldInteractive')) else 'standalone',
+            'canvas_mode': 'skydive' if live and args.control_socket else 'standalone',
             'active_mode': 'skydive' if live is not None else ('standalone' if standalone is not None else 'idle'),
             'skydive': live,
             'standalone': standalone,
