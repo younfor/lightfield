@@ -1,18 +1,20 @@
 import AppKit
 import WebKit
 
-/// Native draggable header bar above the Lightfield canvas.
-/// Allows effortless normal dragging (no modifier key), double-click to minimize/restore,
-/// and houses all action buttons completely outside the HTML canvas so content is never obscured.
-final class LightfieldDragBar: NSView {
-    var onDoubleClick: (() -> Void)?
-
+class LightfieldSurface: NSView {
     override func makeBackingLayer() -> CALayer {
         let layer = CAGradientLayer()
         layer.startPoint = CGPoint(x: 0, y: 0.5)
         layer.endPoint = CGPoint(x: 1, y: 0.5)
         return layer
     }
+}
+
+/// Native draggable header bar above the Lightfield canvas.
+/// Allows effortless normal dragging (no modifier key), double-click to minimize/restore,
+/// and houses all action buttons completely outside the HTML canvas so content is never obscured.
+final class LightfieldDragBar: LightfieldSurface {
+    var onDoubleClick: (() -> Void)?
 
     // The grip and caption are part of the drag target, including on the first click.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -100,7 +102,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private static let loadingColor = NSColor(srgbRed: 0.065, green: 0.116, blue: 0.16, alpha: 1)
     private var edgeColors: [NSColor] = []
     private var buttonInk = NSColor.white
-    private static let bottomAreaHeight: CGFloat = 42
+    private static let bottomAreaHeight: CGFloat = 32
+    let footer = LightfieldSurface()
+    private let separator = CALayer()
+    private let timerLabel = NSTextField(labelWithString: "")
+    private var bottomColors: [NSColor] = []
+    private var pendingStatus: String?
+    private var heldForConversation = false
     private static let minimizedWidth: CGFloat = 272
     private static let minimizedHeight: CGFloat = 36
 
@@ -120,7 +128,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         }
     }
     var onEndConversation: (() -> Void)?
-    func holdForConversation() { countdown.cancel(); timing.isHidden = true }
+    func holdForConversation() {
+        heldForConversation = true
+        countdown.cancel()
+        layoutFooter()
+    }
     @objc private func voiceClicked() {
         if replyOpen { closeReplyBar() }
         holdForConversation()
@@ -188,12 +200,19 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.sharingType = .readOnly
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        timing.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        timing.textColor = NSColor(white: 0.98, alpha: 1)
-        timing.alignment = .center
-        timing.wantsLayer = true
-        timing.layer?.backgroundColor = NSColor(calibratedRed: 0.065, green: 0.12, blue: 0.17, alpha: 0.96).cgColor
-        timing.layer?.cornerRadius = 10
+        footer.wantsLayer = true
+        footer.layer?.cornerRadius = 14
+        footer.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        footer.layer?.addSublayer(separator)
+        for field in [timing, timerLabel] {
+            field.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+            field.maximumNumberOfLines = 1
+            field.lineBreakMode = .byTruncatingTail
+            footer.addSubview(field)
+        }
+        timerLabel.alignment = .right
+        countdown.inlineLabel = timerLabel
+        footer.addSubview(replyBar)
         setupTopBar()
         setupReplyBar()
     }
@@ -257,11 +276,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     private func setupReplyBar() {
-        replyBar.wantsLayer = true
-        replyBar.layer?.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.108, blue: 0.155, alpha: 0.95).cgColor
-        replyBar.layer?.cornerRadius = 14
-        replyBar.layer?.borderWidth = 1
-        replyBar.layer?.borderColor = NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 0.42).cgColor
         replyBar.isHidden = true
 
         quoteChip.wantsLayer = true
@@ -372,7 +386,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         minimized = true
         web?.isHidden = true
         scaffold?.isHidden = true
-        timing.isHidden = true
+        footer.isHidden = true
         replyBar.isHidden = true
 
         let pillW = Self.minimizedWidth
@@ -394,7 +408,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         var targetSize = expandedFrame.size
         if targetSize.width < 240 || targetSize.height < 140 {
             targetSize = NSSize(
-                width: max(baseCanvasFrame.width, 600),
+                width: baseCanvasFrame.width,
                 height: baseCanvasFrame.height + Self.bottomAreaHeight + Self.topBarHeight
             )
         }
@@ -470,31 +484,37 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(40, rightLimit - titleX), height: 16)
         updateBarTitle()
         styleTopBar()
+        footer.isHidden = compact
+        if !compact { layoutFooter() }
     }
 
     // Reuse the existing, small first-frame sample. Never read pixels outside
     // this WebKit document or block presentation on a second render.
-    private func matchTopEdge(_ image: NSImage) {
+    private func matchEdges(_ image: NSImage) {
         guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         let bitmap = NSBitmapImageRep(cgImage: pixels)
-        let colors = (0...8).compactMap { i -> NSColor? in
-            let x = (bitmap.pixelsWide - 1) * i / 8
-            guard let c = bitmap.colorAt(x: x, y: 0)?.usingColorSpace(.sRGB),
-                  c.alphaComponent > 0.9 else { return nil }
-            return c.withAlphaComponent(1)
+        func sample(_ row: Int) -> [NSColor] {
+            let colors = (0...8).compactMap { i -> NSColor? in
+                let x = (bitmap.pixelsWide - 1) * i / 8
+                guard let c = bitmap.colorAt(x: x, y: row)?.usingColorSpace(.sRGB),
+                      c.alphaComponent > 0.9 else { return nil }
+                return c.withAlphaComponent(1)
+            }
+            return colors.count == 9 ? colors : []
         }
-        guard colors.count == 9 else { return }
-        edgeColors = colors
-        if !minimized { styleTopBar() }
+        if edgeColors.isEmpty { edgeColors = sample(0) }
+        if bottomColors.isEmpty { bottomColors = sample(bitmap.pixelsHigh - 1) }
+        if !minimized { styleTopBar(); layoutFooter() }
+    }
+
+    private func ink(_ c: NSColor) -> NSColor {
+        let light = 0.213*c.redComponent + 0.715*c.greenComponent + 0.072*c.blueComponent
+        return light > 0.56 ? NSColor(white: 0.08, alpha: 1) : .white
     }
 
     private func styleTopBar() {
         guard let layer = topBar.layer as? CAGradientLayer else { return }
         let colors = minimized || edgeColors.isEmpty ? [Self.loadingColor, Self.loadingColor] : edgeColors
-        func ink(_ c: NSColor) -> NSColor {
-            let light = 0.213*c.redComponent + 0.715*c.greenComponent + 0.072*c.blueComponent
-            return light > 0.56 ? NSColor(white: 0.08, alpha: 1) : .white
-        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.colors = colors.map { $0.cgColor }
@@ -547,7 +567,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         countdown.cancel()
         activeQuote = String(quote.prefix(240))
         replyOpen = true
-        timing.isHidden = true
         replyBar.isHidden = false
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right.fill", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
         layoutReplyBar()
@@ -573,6 +592,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyBar.isHidden = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
         applyExtraBottomHeight(0)
+        updateStrip()
         if let page = web {
             window.makeFirstResponder(page)
         }
@@ -585,7 +605,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyInput.placeholderAttributedString = NSAttributedString(
             string: hint,
             attributes: [
-                .foregroundColor: NSColor(white: 0.72, alpha: 0.85),
+                .foregroundColor: replyInput.textColor!.withAlphaComponent(0.58),
                 .font: NSFont.systemFont(ofSize: 13.0, weight: .regular),
             ]
         )
@@ -609,12 +629,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func layoutReplyBar() {
         let hasQuote = !activeQuote.isEmpty
-        let desiredExtra: CGFloat = hasQuote ? 32 : 4
-        applyExtraBottomHeight(desiredExtra)
-        let barHeight: CGFloat = hasQuote ? 68 : 38
-        let barW = max(240, baseCanvasFrame.width)
-        let barX = baseCanvasFrame.minX
-        replyBar.frame = NSRect(x: barX, y: 2, width: barW, height: barHeight)
+        let height: CGFloat = hasQuote ? 68 : 38
+        applyExtraBottomHeight(height - Self.bottomAreaHeight)
+        let barW = footer.bounds.width
+        replyBar.frame = footer.bounds
 
         let padX: CGFloat = 12
         let sendSize: CGFloat = 24
@@ -681,6 +699,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         minimized = false
         expandedFrame = .zero
         edgeColors = []
+        bottomColors = []
+        pendingStatus = nil
+        heldForConversation = false
         if replyOpen {
             replyOpen = false
             window.makeFirstResponder(nil)
@@ -703,8 +724,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         presented = false
         window.orderOut(nil)
         window.contentView = nil
-        timing.removeFromSuperview()
-        replyBar.removeFromSuperview()
+        footer.removeFromSuperview()
         topBar.removeFromSuperview()
         phases = []
         if wasActive {
@@ -732,7 +752,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let chromeHeight = Self.bottomAreaHeight + Self.topBarHeight
         let scale = min(1, (area.width-32)/CGFloat(w), (area.height-chromeHeight-96)/CGFloat(h))
         let size = NSSize(width: ceil(CGFloat(w)*scale), height: ceil(CGFloat(h)*scale))
-        let width = min(area.width-16, max(size.width, 600))
+        let width = size.width
         let totalHeight = size.height + chromeHeight
         let bounds = NSRect(x: area.midX-width/2, y: area.midY-totalHeight/2,
                             width: width, height: totalHeight)
@@ -763,11 +783,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.contentView = view
         page.isHidden = true
         view.addSubview(page)
-        timing.frame = NSRect(x: 0, y: 2, width: width, height: 28)
-        timing.isHidden = true
-        view.addSubview(timing)
         replyBar.isHidden = true
-        view.addSubview(replyBar)
+        view.addSubview(footer)
 
         setButtonSymbol(copyButton, name: "doc.on.doc", tint: buttonInk)
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
@@ -788,8 +805,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let box = NSView(frame: page.frame)
         box.wantsLayer = true
         box.layer?.backgroundColor = Self.loadingColor.cgColor
-        box.layer?.cornerRadius = 14
-        box.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         root.addSubview(box, positioned: .below, relativeTo: page)
         scaffold = box
         let w = box.bounds.width, h = box.bounds.height
@@ -828,7 +843,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         label.isHidden = true
         box.addSubview(label)
         headline = label
-        if !preparing { showText() }
+        if preparing { updateStrip("正在准备画布…") } else { showText() }
         window.orderFrontRegardless()
     }
 
@@ -890,14 +905,54 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     private func updateStrip(_ pending: String? = nil) {
-        if replyOpen || minimized { return }
-        if pending != nil { timing.isHidden = false }
-        timing.stringValue = (phases + (pending.map { [$0] } ?? [])).joined(separator: "    →    ")
-        timing.sizeToFit()
-        let available = countdownText.isEmpty ? window.frame.width : baseCanvasFrame.maxX - 112
-        let width = min(available, timing.frame.width + 32)
-        timing.lineBreakMode = .byTruncatingMiddle
-        timing.frame = NSRect(x: (available - width) / 2, y: 11, width: width, height: 22)
+        pendingStatus = pending
+        layoutFooter()
+    }
+
+    // One opaque surface touches the canvas. Only its contents change between
+    // rendering, countdown, reply editing and delivery feedback.
+    private func layoutFooter() {
+        guard !minimized, let page = web, let layer = footer.layer as? CAGradientLayer else { return }
+        let width = page.frame.width, height = page.frame.minY
+        let colors = bottomColors.isEmpty ? [Self.loadingColor, Self.loadingColor] : bottomColors
+        let left = ink(colors.first!), right = ink(colors.last!)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        footer.frame = NSRect(x: page.frame.minX, y: 0, width: width, height: height)
+        layer.colors = colors.map { $0.cgColor }
+        separator.frame = CGRect(x: 14, y: height - 1, width: max(0, width - 28), height: 1)
+        separator.backgroundColor = left.withAlphaComponent(0.11).cgColor
+        CATransaction.commit()
+        timing.isHidden = replyOpen
+        timerLabel.isHidden = replyOpen || countdownText.isEmpty
+        if replyOpen {
+            replyInput.textColor = left
+            replySendButton.contentTintColor = right
+            updateReplyPlaceholder()
+            return
+        }
+        countdown.inlineColor = right.withAlphaComponent(0.72)
+        timing.textColor = left.withAlphaComponent(0.66)
+        let timerWidth: CGFloat = timerLabel.isHidden ? 0 : 92
+        let y = round((height - 16) / 2)
+        timerLabel.frame = NSRect(x: width - 14 - timerWidth, y: y, width: timerWidth, height: 16)
+        timing.frame = NSRect(x: 14, y: y, width: max(0, width - 28 - timerWidth), height: 16)
+        let steps = phases + (pendingStatus.map { [$0] } ?? [])
+        let full = steps.joined(separator: "   ·   ")
+        timing.toolTip = full
+        timing.stringValue = full
+        if timing.intrinsicContentSize.width > timing.frame.width {
+            let compact = steps.map { step in
+                step.replacingOccurrences(of: "图文校验", with: "校验")
+                    .replacingOccurrences(of: "WebKit 排版", with: "排版")
+                    .replacingOccurrences(of: "首帧采样", with: "首帧")
+                    .replacingOccurrences(of: " ms", with: "ms")
+            }
+            timing.stringValue = compact.joined(separator: " · ")
+            if timing.intrinsicContentSize.width > timing.frame.width {
+                timing.stringValue = compact.last ?? ""
+            }
+        }
     }
 
     func webView(_ page: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -917,7 +972,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         const txt=(b.innerText||'').trim();
         if (!txt || b.scrollWidth>innerWidth+2 || b.scrollHeight>innerHeight+2) return null;
         // Join a full-width painted card to the native bar. Leave inset art alone.
-        let solid=null;
+        let solid=null, joinedBottom=false;
         const card=b.firstElementChild;
         if (card) {
           const r=card.getBoundingClientRect(), css=getComputedStyle(card);
@@ -927,6 +982,17 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
               solid=css.backgroundColor.slice(4,-1).split(',').map(Number);
             card.style.setProperty('border-top-left-radius','0','important');
             card.style.setProperty('border-top-right-radius','0','important');
+            // A single painted root can be shorter than the requested canvas.
+            // Fill only that transparent tail, leaving inset designs alone.
+            if (b.childElementCount===1 && r.bottom<=innerHeight+1) {
+              if (r.bottom<innerHeight)
+                card.style.setProperty('min-height',innerHeight+'px','important');
+              if (Math.abs(card.getBoundingClientRect().bottom-innerHeight)<1) {
+                joinedBottom=true;
+                card.style.setProperty('border-bottom-left-radius','0','important');
+                card.style.setProperty('border-bottom-right-radius','0','important');
+              }
+            }
           }
         }
         // The answer and all text remain readable immediately. Only decorative shapes enter in sequence.
@@ -938,7 +1004,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 delay:Math.min(i,\(motion.limit))*\(motion.stagger),fill:'backwards'});
           });
         }
-        return {text:txt.slice(0,2400),solid}})()
+        return {text:txt.slice(0,2400),solid,joinedBottom}})()
         """
         page.evaluateJavaScript(probe) { [weak self, weak page] value, _ in
             guard let self, let page, self.web === page else { return }
@@ -950,6 +1016,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 let c = rgb.map { CGFloat($0.doubleValue) / 255 }
                 let fill = NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
                 self.edgeColors = [fill, fill]
+                if result["joinedBottom"] as? Bool == true { self.bottomColors = [fill, fill] }
                 if !self.minimized { self.styleTopBar() }
             }
             self.renderedText = bodyText
@@ -963,9 +1030,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             }
             self.presented = true
             self.updateBarTitle()
-            if self.duration > 0, !self.replyOpen, !self.minimized, let root = self.window.contentView {
+            if self.duration > 0, !self.replyOpen, !self.minimized, !self.heldForConversation {
                 let current = self.generation
-                self.countdown.addBadge(below: page.frame, in: root)
                 self.countdown.start(seconds: Double(self.duration)) { [weak self] in
                     guard let self, self.generation == current, !self.replyOpen, !self.minimized else { return }
                     self.dismiss()
@@ -976,10 +1042,6 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             self.onStateChange?(true, self.currentCardText)
             // Collect timings after presentation. A diagnostic failure must never
             // hide a valid answer or affect its lifetime.
-            let token = self.generation
-            DispatchQueue.main.asyncAfter(deadline: .now()+6) { [weak self] in
-                if self?.generation == token && self?.replyOpen == false { self?.timing.isHidden = true }
-            }
             let draw = self.now
             // Ask WebKit for a composited frame of our own markup, not a screen capture.
             let snapshot = WKSnapshotConfiguration()
@@ -987,7 +1049,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             page.takeSnapshot(with: snapshot) { [weak self, weak page] image, _ in
                 guard let self, let page, self.web === page else { return }
                 self.phases.append(image == nil ? "首帧未采样" : String(format: "首帧采样 %.1f ms", self.now-draw))
-                if self.edgeColors.isEmpty, let image { self.matchTopEdge(image) }
+                if let image, self.edgeColors.isEmpty || self.bottomColors.isEmpty { self.matchEdges(image) }
                 self.updateStrip()
                 self.lastPhases = self.phases
                 self.onDisplay?(self.phases)

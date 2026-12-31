@@ -5,7 +5,8 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let card = Lightfield()
 let cases = [("#101829", "#f5f7fc", 740), ("#fff6e4", "#362a23", 240),
-             ("linear-gradient(90deg,#11273c,#135451)", "white", 640)]
+             ("linear-gradient(90deg,#11273c,#135451)", "white", 640),
+             ("linear-gradient(180deg,#11273c,#135451)", "white", 700)]
 var index = 0
 func check(_ ok: Bool, _ name: String) {
     if !ok { print("FAIL", name); exit(1) }
@@ -18,25 +19,45 @@ func display() {
     <div style="font:14px/1.7 'PingFang SC';opacity:.78;margin-top:6px">拖动顶栏移动，选中文字后按 ⌘C 复制。</div>
     <div style="margin-top:15px;width:70%;height:4px;background:#4fc8ac;border-radius:2px"></div></div>
     """
-    card.show(["html":html, "plain":"一张完整的画布", "width":width, "height":154, "requestMs":0, "validationMs":0.0],
-              duration:0, fallback:{ check(false, "fallback") })
+    card.show(["html":html, "plain":"一张完整的画布", "width":width, "height":index == 0 ? 238 : 154, "requestMs":0, "validationMs":0.0],
+              duration:index == 2 ? 0 : 35, fallback:{ check(false, "fallback") })
 }
 card.onDisplay = { _ in
     let root = card.window.contentView!
     let page = root.subviews.compactMap { $0 as? WKWebView }.first!
     let bar = card.topBar
     let layer = bar.layer as! CAGradientLayer
+    let footer = card.footer
+    let fields = footer.subviews.compactMap { $0 as? NSTextField }
+    let label = fields[0], timer = fields[1]
+    check(timer.isHidden == (index == 2), "timer visibility")
+    check(index == 2 || timer.stringValue.hasSuffix("秒后关闭"), "countdown")
+    check(label.toolTip?.contains("WebKit 排版") == true, "all phases available")
+    check(!label.frame.intersects(timer.frame) && label.frame.midY == timer.frame.midY, "one row")
+    check(footer.bounds.contains(label.frame) && footer.bounds.contains(timer.frame), "fields inside footer")
+    let fills = (footer.layer as! CAGradientLayer).colors as! [CGColor]
+    let bottom = NSColor(cgColor: fills.first!)!.usingColorSpace(.sRGB)!
+    if index == 3 {
+        check(bottom.greenComponent > 0.28, "vertical gradient sampled at bottom")
+    } else if index < 2 {
+        check(abs(bottom.blueComponent * 255 - (index == 1 ? 228 : 41)) < 1, "footer fill")
+    }
+    check((label.textColor!.usingColorSpace(.sRGB)!.redComponent < 0.5) == (index == 1), "footer contrast")
     func verify() {
+        check(!footer.isHidden && footer.frame.minY == 0, "footer visible")
+        check(footer.frame.maxY == page.frame.minY && footer.frame.minX == page.frame.minX &&
+              footer.frame.width == page.frame.width && footer.frame.width == root.bounds.width, "footer flush")
+        check(footer.layer?.maskedCorners == [.layerMinXMinYCorner, .layerMaxXMinYCorner], "footer corners")
         check(bar.frame.minY == page.frame.maxY && bar.frame.width == page.frame.width, "flush")
         check(!bar.frame.intersects(page.frame), "no overlap")
         check(layer.maskedCorners == [.layerMinXMaxYCorner, .layerMaxXMaxYCorner], "corners")
         let colors = layer.colors as! [CGColor]
-        check(colors.count == (index == 2 ? 9 : 2), "solid or sampled top edge")
+        check(colors.count == (index >= 2 ? 9 : 2), "solid or sampled top edge")
         let first = NSColor(cgColor: colors.first!)!.usingColorSpace(.sRGB)!
         if index == 2 {
             let last = NSColor(cgColor: colors.last!)!.usingColorSpace(.sRGB)!
             check(last.greenComponent > first.greenComponent + 0.08, "gradient")
-        } else {
+        } else if index < 2 {
             check(abs(first.blueComponent * 255 - (index == 1 ? 228 : 41)) < 1, "exact solid")
         }
         let tint = card.closeButton.contentTintColor!.usingColorSpace(.sRGB)!
@@ -49,19 +70,32 @@ card.onDisplay = { _ in
     }
     verify()
     card.minimize()
-    check(card.minimized && layer.maskedCorners.rawValue == 15 && page.isHidden, "pill")
+    check(card.minimized && footer.isHidden && layer.maskedCorners.rawValue == 15 && page.isHidden, "pill")
     card.restore()
+    check(timer.isHidden && !label.isHidden, "no stale timer after restoring")
     verify()
     card.openReplyBar(quote:"")
+    check(label.isHidden && timer.isHidden && footer.frame.height == 38, "inline reply")
+    verify()
+    card.openReplyBar(quote:"引用")
+    check(footer.frame.height == 68, "inline quote")
     verify()
     card.closeReplyBar()
     verify()
-    print("PASS",index)
-    DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
-        card.dismiss()
-        index += 1
-        if index == cases.count {exit(0)}
-        display()
+    check(!label.isHidden && footer.frame.height == 32, "restored footer")
+    page.evaluateJavaScript("""
+      (()=>{const el=document.body.firstElementChild;
+      return Math.abs(el.getBoundingClientRect().bottom-innerHeight)<1 &&
+        getComputedStyle(el).borderBottomRightRadius==='0px'})()
+    """) { value, _ in
+        check(value as? Bool == true, "no transparent gap below short body")
+        print("PASS",index)
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
+            card.dismiss()
+            index += 1
+            if index == cases.count {exit(0)}
+            display()
+        }
     }
 }
 display()
