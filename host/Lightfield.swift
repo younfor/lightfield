@@ -7,6 +7,19 @@ import WebKit
 final class LightfieldDragBar: NSView {
     var onDoubleClick: (() -> Void)?
 
+    override func makeBackingLayer() -> CALayer {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1, y: 0.5)
+        return layer
+    }
+
+    // The grip and caption are part of the drag target, including on the first click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is NSButton ? hit : self
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
@@ -84,7 +97,9 @@ final class LightfieldWebView: WKWebView {
 /// The timing strip, reply bar, and top bar are native UI. Markup cannot write timing values or call Swift.
 final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private static let topBarHeight: CGFloat = 32
-    private static let topBarGap: CGFloat = 6
+    private static let loadingColor = NSColor(srgbRed: 0.065, green: 0.116, blue: 0.16, alpha: 1)
+    private var edgeColors: [NSColor] = []
+    private var buttonInk = NSColor.white
     private static let bottomAreaHeight: CGFloat = 42
     private static let minimizedWidth: CGFloat = 272
     private static let minimizedHeight: CGFloat = 36
@@ -170,19 +185,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func setupTopBar() {
         topBar.wantsLayer = true
-        topBar.layer?.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.105, blue: 0.155, alpha: 0.92).cgColor
-        topBar.layer?.cornerRadius = 12
-        topBar.layer?.borderWidth = 1
-        topBar.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        topBar.toolTip = "拖动移动 · 双击最小化 · 选中文字后 ⌘C 复制"
         topBar.onDoubleClick = { [weak self] in self?.toggleMinimize() }
 
         dragGrip.wantsLayer = true
-        dragGrip.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.32).cgColor
         dragGrip.layer?.cornerRadius = 2
         topBar.addSubview(dragGrip)
 
         barTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
-        barTitle.textColor = NSColor(white: 0.88, alpha: 0.92)
         barTitle.lineBreakMode = .byTruncatingTail
         barTitle.isSelectable = false
         topBar.addSubview(barTitle)
@@ -206,11 +216,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         button.target = self
         button.action = action
         button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        button.layer?.cornerRadius = 11
-        button.layer?.borderWidth = 0.75
-        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        setButtonSymbol(button, name: symbolName, tint: NSColor(white: 0.95, alpha: 0.95))
+        button.layer?.cornerRadius = 6
+        button.showsBorderOnlyWhileMouseInside = true
+        setButtonSymbol(button, name: symbolName, tint: buttonInk)
     }
 
     private func setButtonSymbol(_ button: NSButton, name: String, tint: NSColor) {
@@ -369,7 +377,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         if targetSize.width < 240 || targetSize.height < 140 {
             targetSize = NSSize(
                 width: max(baseCanvasFrame.width, 600),
-                height: baseCanvasFrame.height + Self.bottomAreaHeight + Self.topBarGap + Self.topBarHeight
+                height: baseCanvasFrame.height + Self.bottomAreaHeight + Self.topBarHeight
             )
         }
         let area = (activeDisplayScreen(preferring: NSPoint(x: pillFrame.midX, y: pillFrame.midY))
@@ -399,19 +407,17 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
         } else {
-            barTitle.stringValue = topBar.bounds.width >= 440
-                ? "Lightfield · 拖动顶栏 · 选字后 ⌘C 复制" : "Lightfield"
+            barTitle.stringValue = "Lightfield"
         }
     }
 
     private func layoutTopBar(in referenceFrame: NSRect, compact: Bool) {
-        let btnSize: CGFloat = 22
-        let gap: CGFloat = 6
+        let btnSize: CGFloat = 24
+        let gap: CGFloat = 4
         let padX: CGFloat = 10
 
         if compact {
             topBar.frame = referenceFrame
-            topBar.layer?.cornerRadius = referenceFrame.height / 2
             replyButton.isHidden = true
             copyButton.isHidden = true
             setButtonSymbol(minimizeButton, name: "arrow.up.left.and.arrow.down.right", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
@@ -419,14 +425,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         } else {
             topBar.frame = NSRect(
                 x: referenceFrame.minX,
-                y: referenceFrame.maxY + Self.topBarGap,
+                y: referenceFrame.maxY,
                 width: referenceFrame.width,
                 height: Self.topBarHeight
             )
-            topBar.layer?.cornerRadius = 12
             replyButton.isHidden = false
             copyButton.isHidden = false
-            setButtonSymbol(minimizeButton, name: "minus", tint: NSColor(white: 0.95, alpha: 0.95))
+            setButtonSymbol(minimizeButton, name: "minus", tint: buttonInk)
             minimizeButton.toolTip = "最小化 (⌘M，双击标题栏)"
         }
 
@@ -437,13 +442,55 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         copyButton.frame = NSRect(x: minimizeButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
         replyButton.frame = NSRect(x: copyButton.frame.minX - gap - btnSize, y: btnY, width: btnSize, height: btnSize)
 
-        let gripW: CGFloat = 18
-        let gripH: CGFloat = 4
+        let gripW: CGFloat = 16
+        let gripH: CGFloat = 3
         dragGrip.frame = NSRect(x: padX + 2, y: round((barH - gripH) / 2), width: gripW, height: gripH)
         let titleX = dragGrip.frame.maxX + 8
         let rightLimit = (compact ? minimizeButton.frame.minX : replyButton.frame.minX) - 8
         barTitle.frame = NSRect(x: titleX, y: round((barH - 16) / 2), width: max(40, rightLimit - titleX), height: 16)
         updateBarTitle()
+        styleTopBar()
+    }
+
+    // Reuse the existing, small first-frame sample. Never read pixels outside
+    // this WebKit document or block presentation on a second render.
+    private func matchTopEdge(_ image: NSImage) {
+        guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let bitmap = NSBitmapImageRep(cgImage: pixels)
+        let colors = (0...8).compactMap { i -> NSColor? in
+            let x = (bitmap.pixelsWide - 1) * i / 8
+            guard let c = bitmap.colorAt(x: x, y: 0)?.usingColorSpace(.sRGB),
+                  c.alphaComponent > 0.9 else { return nil }
+            return c.withAlphaComponent(1)
+        }
+        guard colors.count == 9 else { return }
+        edgeColors = colors
+        if !minimized { styleTopBar() }
+    }
+
+    private func styleTopBar() {
+        guard let layer = topBar.layer as? CAGradientLayer else { return }
+        let colors = minimized || edgeColors.isEmpty ? [Self.loadingColor, Self.loadingColor] : edgeColors
+        func ink(_ c: NSColor) -> NSColor {
+            let light = 0.213*c.redComponent + 0.715*c.greenComponent + 0.072*c.blueComponent
+            return light > 0.56 ? NSColor(white: 0.08, alpha: 1) : .white
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.colors = colors.map { $0.cgColor }
+        layer.cornerRadius = minimized ? Self.minimizedHeight / 2 : 14
+        layer.maskedCorners = minimized ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+                                           .layerMinXMinYCorner, .layerMaxXMinYCorner]
+                                        : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        let labelInk = ink(colors.first!)
+        barTitle.textColor = labelInk.withAlphaComponent(0.68)
+        dragGrip.layer?.backgroundColor = labelInk.withAlphaComponent(0.38).cgColor
+        buttonInk = ink(colors.last!).withAlphaComponent(0.82)
+        closeButton.contentTintColor = buttonInk
+        if !minimized { minimizeButton.contentTintColor = buttonInk }
+        if !replyOpen { replyButton.contentTintColor = buttonInk }
+        copyButton.contentTintColor = buttonInk
+        CATransaction.commit()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -503,7 +550,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.makeFirstResponder(nil)
         activeQuote = ""
         replyBar.isHidden = true
-        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.95, alpha: 0.95))
+        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
         applyExtraBottomHeight(0)
         if let page = web {
             window.makeFirstResponder(page)
@@ -601,7 +648,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         setButtonSymbol(copyButton, name: "checkmark", tint: .systemGreen)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, self.generation == token else { return }
-            self.setButtonSymbol(self.copyButton, name: "doc.on.doc", tint: NSColor(white: 0.95, alpha: 0.95))
+            self.setButtonSymbol(self.copyButton, name: "doc.on.doc", tint: self.buttonInk)
         }
     }
 
@@ -611,6 +658,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         countdown.cancel()
         minimized = false
         expandedFrame = .zero
+        edgeColors = []
         if replyOpen {
             replyOpen = false
             window.makeFirstResponder(nil)
@@ -659,7 +707,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         preparing = true
         designSize = NSSize(width: w, height: h)
         let current = generation
-        let chromeHeight = Self.bottomAreaHeight + Self.topBarGap + Self.topBarHeight
+        let chromeHeight = Self.bottomAreaHeight + Self.topBarHeight
         let scale = min(1, (area.width-32)/CGFloat(w), (area.height-chromeHeight-96)/CGFloat(h))
         let size = NSSize(width: ceil(CGFloat(w)*scale), height: ceil(CGFloat(h)*scale))
         let width = min(area.width-16, max(size.width, 600))
@@ -699,8 +747,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         replyBar.isHidden = true
         view.addSubview(replyBar)
 
-        setButtonSymbol(copyButton, name: "doc.on.doc", tint: NSColor(white: 0.95, alpha: 0.95))
-        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.95, alpha: 0.95))
+        setButtonSymbol(copyButton, name: "doc.on.doc", tint: buttonInk)
+        setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
         layoutTopBar(in: pageFrame, compact: false)
         view.addSubview(topBar, positioned: .above, relativeTo: page)
 
@@ -717,10 +765,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard let page = web, let root = window.contentView else { return }
         let box = NSView(frame: page.frame)
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor(calibratedRed: 0.065, green: 0.116, blue: 0.16, alpha: 0.89).cgColor
-        box.layer?.cornerRadius = min(26, page.frame.height/5)
-        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
-        box.layer?.borderWidth = 1
+        box.layer?.backgroundColor = Self.loadingColor.cgColor
+        box.layer?.cornerRadius = 14
+        box.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         root.addSubview(box, positioned: .below, relativeTo: page)
         scaffold = box
         let w = box.bounds.width, h = box.bounds.height
@@ -847,6 +894,19 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         (()=>{const b=document.body;
         const txt=(b.innerText||'').trim();
         if (!txt || b.scrollWidth>innerWidth+2 || b.scrollHeight>innerHeight+2) return null;
+        // Join a full-width painted card to the native bar. Leave inset art alone.
+        let solid=null;
+        const card=b.firstElementChild;
+        if (card) {
+          const r=card.getBoundingClientRect(), css=getComputedStyle(card);
+          if (Math.abs(r.left)<1 && Math.abs(r.top)<1 && Math.abs(r.right-innerWidth)<1 &&
+              (css.backgroundImage!=='none' || css.backgroundColor!=='rgba(0, 0, 0, 0)')) {
+            if (css.backgroundImage==='none' && css.backgroundColor.startsWith('rgb('))
+              solid=css.backgroundColor.slice(4,-1).split(',').map(Number);
+            card.style.setProperty('border-top-left-radius','0','important');
+            card.style.setProperty('border-top-right-radius','0','important');
+          }
+        }
         // The answer and all text remain readable immediately. Only decorative shapes enter in sequence.
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
           const shapes=b.querySelectorAll('svg :is(path,circle,ellipse,rect,line,polyline,polygon)');
@@ -856,11 +916,20 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 delay:Math.min(i,\(motion.limit))*\(motion.stagger),fill:'backwards'});
           });
         }
-        return txt.slice(0, 2400)})()
+        return {text:txt.slice(0,2400),solid}})()
         """
         page.evaluateJavaScript(probe) { [weak self, weak page] value, _ in
             guard let self, let page, self.web === page else { return }
-            guard let bodyText = value as? String, !bodyText.isEmpty else { self.fail(page); return }
+            guard let result = value as? [String: Any],
+                  let bodyText = result["text"] as? String, !bodyText.isEmpty else { self.fail(page); return }
+            // Use the original sRGB color before presentation for solid surfaces.
+            // Gradients and SVG backgrounds use the existing frame sample below.
+            if let rgb = result["solid"] as? [NSNumber], rgb.count == 3 {
+                let c = rgb.map { CGFloat($0.doubleValue) / 255 }
+                let fill = NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1)
+                self.edgeColors = [fill, fill]
+                if !self.minimized { self.styleTopBar() }
+            }
             self.renderedText = bodyText
             self.phases.append(String(format: "WebKit 排版 %.1f ms", self.now - self.started))
             self.scaffold?.removeFromSuperview()
@@ -896,6 +965,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             page.takeSnapshot(with: snapshot) { [weak self, weak page] image, _ in
                 guard let self, let page, self.web === page else { return }
                 self.phases.append(image == nil ? "首帧未采样" : String(format: "首帧采样 %.1f ms", self.now-draw))
+                if self.edgeColors.isEmpty, let image { self.matchTopEdge(image) }
                 self.updateStrip()
                 self.lastPhases = self.phases
                 self.onDisplay?(self.phases)
