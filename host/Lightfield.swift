@@ -52,6 +52,7 @@ final class LightfieldWebView: WKWebView {
     var onMinimize: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onSuggestion: ((String, String) -> Void)?
+    var onFocusContent: (() -> Void)?
     private var press: NSPoint?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -62,7 +63,13 @@ final class LightfieldWebView: WKWebView {
             return
         }
         press = event.clickCount == 1 ? event.locationInWindow : nil
-        window?.makeKey()
+        onFocusContent?()
+        if !NSApp.isActive {
+            NSRunningApplication.current.activate(options: .activateAllWindows)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
         super.mouseDown(with: event)
     }
 
@@ -261,6 +268,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             field.lineBreakMode = .byTruncatingTail
             footer.addSubview(field)
         }
+        timing.isSelectable = true
         timerLabel.alignment = .right
         countdown.inlineLabel = timerLabel
         footer.addSubview(replyBar)
@@ -932,6 +940,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         page.onSelectAll = { [weak self] in self?.selectAllText() }
         page.onSideAsk = { [weak self] in self?.openReplyBarCapturingSelection() }
         page.onMinimize = { [weak self] in self?.toggleMinimize() }
+        page.onFocusContent = { [weak self] in
+            guard let self, self.replyActive else { return }
+            self.closeReplyBar()
+        }
         page.onDismiss = { [weak self] in
             guard let self else { return }
             if self.replyActive { self.closeReplyBar() } else { self.dismiss() }
@@ -1200,15 +1212,23 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
           }
         }
         if (b.scrollWidth>innerWidth+2) return null;
-        // Join a full-width painted card to the native bar. Leave inset art alone.
+        // Join a full-width painted card to the native bar, or supply a solid
+        // backing when the document omitted a background so text never floats
+        // transparently over desktop windows. Leave explicit inset art alone.
         let solid=null, joinedBottom=false;
         const card=b.firstElementChild;
         if (card) {
           const r=card.getBoundingClientRect(), css=getComputedStyle(card);
-          if (Math.abs(r.left)<1 && Math.abs(r.top)<1 && Math.abs(r.right-innerWidth)<1 &&
-              (css.backgroundImage!=='none' || css.backgroundColor!=='rgba(0, 0, 0, 0)')) {
-            if (css.backgroundImage==='none' && css.backgroundColor.startsWith('rgb('))
-              solid=css.backgroundColor.slice(4,-1).split(',').map(Number);
+          const fullWidth=Math.abs(r.left)<1 && Math.abs(r.top)<1 && Math.abs(r.right-innerWidth)<1;
+          const painted=css.backgroundImage!=='none' || css.backgroundColor!=='rgba(0, 0, 0, 0)';
+          if (fullWidth && !painted && b.childElementCount===1) {
+            card.style.setProperty('background','#101d29','important');
+            solid=[16,29,41];
+          }
+          const finalCss=getComputedStyle(card);
+          if (fullWidth && (finalCss.backgroundImage!=='none' || finalCss.backgroundColor!=='rgba(0, 0, 0, 0)')) {
+            if (!solid && finalCss.backgroundImage==='none' && finalCss.backgroundColor.startsWith('rgb('))
+              solid=finalCss.backgroundColor.slice(4,-1).split(',').map(Number);
             card.style.setProperty('border-top-left-radius','0','important');
             card.style.setProperty('border-top-right-radius','0','important');
             // Preserve the full painted edge whether the card needs to

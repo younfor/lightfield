@@ -1,5 +1,5 @@
 // From the repo root, run on a Mac with an active desktop:
-// dir=$(mktemp -d) && swiftc tests/reply/main.swift host/{PanelCore,TurnLayout,Lightfield}.swift -o "$dir/reply" && "$dir/reply"
+// dir=$(mktemp -d) && swiftc tests/reply/main.swift host/{PanelCore,TurnLayout,CardOrigin,Lightfield}.swift -o "$dir/reply" && "$dir/reply"
 import AppKit
 import WebKit
 
@@ -36,12 +36,13 @@ card.onDisplay = { _ in
     check(!card.window.isKeyWindow, "passive presentation")
     let page = card.window.contentView!.subviews.compactMap { $0 as? WKWebView }.first!
     let status = card.footer.subviews.compactMap { $0 as? NSTextField }.first!
+    check(status.isSelectable, "status/error text is selectable")
     check(!card.countdownText.isEmpty, "countdown before reply")
     let input = card.footer.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }.first!
     check(!input.isHiddenOrHasHiddenAncestor && !card.editingReply, "default composer without focus")
     let point = input.convert(NSPoint(x: 20, y: input.bounds.midY), to: nil)
-    func mouse(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+    func mouse(_ type: NSEvent.EventType, at loc: NSPoint = point) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: card.window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     }
@@ -49,8 +50,14 @@ card.onDisplay = { _ in
     card.window.sendEvent(mouse(.leftMouseDown))
     check(card.countdownText.isEmpty && status.isHidden, "timer pauses while editing")
     check(card.editingReply, "immediate keyboard focus")
+    // Clicking back on canvas releases the reply editor so Cmd+C copies page text.
+    let pagePoint = page.convert(NSPoint(x: 24, y: page.bounds.midY), to: nil)
+    card.window.sendEvent(mouse(.leftMouseDown, at: pagePoint))
+    card.window.sendEvent(mouse(.leftMouseUp, at: pagePoint))
+    check(!card.editingReply && !(card.window.firstResponder is NSTextView), "canvas click releases reply editor")
     card.closeReplyBar()
     after(0.15) {
+        check(card.window.isKeyWindow, "canvas click activates key window for Cmd+C")
         check(!card.editingReply, "late WebKit callback must not reopen editor")
         page.evaluateJavaScript("""
           const r=document.createRange(); r.selectNodeContents(document.querySelector('span'));

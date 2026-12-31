@@ -257,4 +257,28 @@ class CardTurns(unittest.TestCase):
                  lambda **item: events.append(item), wait=lambda _: None)
         self.assertEqual(plans[0]['defaultHarness'], 'claude')
         self.assertEqual(plans[0]['initialModel'], 'flux-deepseek-v41')
+        self.assertNotIn('\n', plans[0]['text'])
         self.assertEqual(events[-1], {'answer': '来自 CC + deepseek 的回复'})
+
+    def test_claude_single_line_visual_and_quote_and_draft_message(self):
+        claude_source = dict(id='t49', createdAt=49, harness='claude', revision='')
+        service = Fixture([claude_source])
+        service.target = claude_source
+        events = service.run(source=claude_source, visual=True, quote='第一行\n第二行')
+        sent_text = service.plans[-1]['text']
+        self.assertNotRegex(sent_text, r'[\u0000-\u001f\u007f-\u009f\u2028\u2029]')
+        self.assertIn('展开', sent_text)
+        self.assertIn('引用：第一行 第二行', sent_text)
+        self.assertIn('[Lightfield 本轮展示偏好]', sent_text)
+        self.assertEqual(events[-1], {'answer': '新回复'})
+
+        # Surface SuperA's explicit draft reason instead of a generic error.
+        orig_http = service.http
+        def draft_with_reason(base, method, path, payload=None, **kwargs):
+            if path == '/api/route/dispatch':
+                return 200, dict(session=claude_source, delivery='draft',
+                                 message='请在终端中发送多行消息或命令。')
+            return orig_http(base, method, path, payload, **kwargs)
+        service.http = draft_with_reason
+        with self.assertRaisesRegex(ValueError, '请在终端中发送多行消息或命令。'):
+            service.run(source=claude_source)
