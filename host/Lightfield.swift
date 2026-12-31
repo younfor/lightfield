@@ -51,6 +51,8 @@ final class LightfieldWebView: WKWebView {
     var onSideAsk: (() -> Void)?
     var onMinimize: (() -> Void)?
     var onDismiss: (() -> Void)?
+    var onSuggestion: ((String) -> Void)?
+    private var press: NSPoint?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -59,8 +61,31 @@ final class LightfieldWebView: WKWebView {
             window?.performDrag(with: event)
             return
         }
+        press = event.clickCount == 1 ? event.locationInWindow : nil
         window?.makeKey()
         super.mouseDown(with: event)
+    }
+
+    // Only a native, stationary click can prepare a draft. No page-to-host
+    // message handler, navigation URL, payload attribute or send action.
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        defer { press = nil }
+        guard let press, onSuggestion != nil, event.clickCount == 1,
+              hypot(press.x - event.locationInWindow.x, press.y - event.locationInWindow.y) < 3 else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let js = """
+        const chip = document.elementFromPoint(x,y)?.closest('span[data-lf-ask]');
+        if (!chip || chip.childElementCount || !getSelection().isCollapsed) return '';
+        return chip.innerText.trim();
+        """
+        callAsyncJavaScript(js, arguments: ["x":pt.x/pageZoom, "y":(isFlipped ? pt.y : bounds.height-pt.y)/pageZoom],
+                            in: nil, in: .defaultClient) { [weak self] result in
+            guard case .success(let value) = result, let text = value as? String,
+                  !text.isEmpty, text.count <= 80,
+                  text.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+            self?.onSuggestion?(text)
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -180,6 +205,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private var lines: [CALayer] = []
     private var plain = ""
     private var fullPlain = ""
+    private var suggestedDraft = ""
     private var renderedText = ""
     private(set) var preparing = false
     private var started = 0.0
@@ -387,6 +413,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard replyActive else { return }
         let q = replyInput.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        suggestedDraft = ""
         let quote = activeQuote.trimmingCharacters(in: .whitespacesAndNewlines)
         let mode = quote.isEmpty ? "reply" : "sideask"
         let cardText = currentCardText
@@ -602,6 +629,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         CATransaction.commit()
     }
 
+    func controlTextDidChange(_ notification: Notification) {
+        if notification.object as? NSTextField === replyInput { suggestedDraft = "" }
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             closeReplyBar()
@@ -759,6 +790,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let script = """
         (()=>{const sel=window.getSelection?String(window.getSelection()).trim():'';
         if(sel) return sel;
+        if (document.querySelector('.lf-thread')) return '';
         return (document.body&&document.body.innerText)?document.body.innerText.trim():'';})()
         """
         page.evaluateJavaScript(script) { [weak self] value, _ in
@@ -818,6 +850,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         web = nil
         plain = ""
         fullPlain = ""
+        suggestedDraft = ""
         renderedText = ""
         lines.removeAll()
         scaffold = nil
@@ -994,12 +1027,36 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         svg,svg *{pointer-events:none}
         svg text,svg tspan{pointer-events:visiblePainted!important;cursor:text}
         [data-lf-select],[data-lf-select] *{-webkit-user-select:all!important;user-select:all!important;cursor:pointer}
+        span[data-lf-ask]{display:inline-block;cursor:pointer;padding:5px 11px;border-radius:16px;
+          border:1px solid currentColor;font:500 13px/1.55 -apple-system,PingFang SC}
+        span[data-lf-ask]::after{content:" ↗";opacity:.75}
+        span[data-lf-ask]:hover{background:color-mix(in srgb,currentColor 11%,transparent)}
         summary,summary *{cursor:pointer}
         summary:hover,summary:focus-visible,[data-lf-select]:hover{outline:2px solid #50bda9;outline-offset:-2px;border-radius:5px}
         ::selection{background:#1263b9;color:white;fill:white}
         </style>
         <body>\(html)</body></html>
         """
+        if html.localizedCaseInsensitiveContains("data-lf-ask") {
+            page.onSuggestion = { [weak self, weak page] text in
+                guard let self, let page, self.web === page, self.presented, !self.minimized else { return }
+                let editor = self.replyInput.currentEditor() as? NSTextView
+                guard editor?.hasMarkedText() != true else { return }
+                let draft = editor?.string ?? self.replyInput.stringValue
+                // Preserve hand-edited drafts, including text left after Escape.
+                guard draft.isEmpty || draft == self.suggestedDraft else {
+                    self.openReplyBar(quote: self.activeQuote)
+                    return
+                }
+                self.suggestedDraft = text
+                self.replyInput.stringValue = text
+                self.openReplyBar(quote: self.activeQuote)
+                if let field = self.replyInput.currentEditor() {
+                    field.string = text
+                    field.selectedRange = NSRange(location: field.string.utf16.count, length: 0)
+                }
+            }
+        }
         page.loadHTMLString(doc, baseURL: nil)
         DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self, weak page] in
             guard let self, let page, self.generation == current, !self.presented else { return }
@@ -1017,23 +1074,13 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         guard let page = web, presented else { return }
         // The original document, selection, window, and any draft stay alive.
         // Both arguments are data. Never evaluate model output as HTML or JS.
-        let script = """
-        const block = document.createElement('section');
-        block.style.cssText = 'display:block;padding:18px 24px 22px;background:#122435;color:#eef5fa;border-top:1px solid #304659;white-space:pre-wrap;overflow-wrap:anywhere';
-        const prompt = document.createElement('div');
-        prompt.style.cssText = 'color:#78dfcf;font:600 13px/1.6 -apple-system,PingFang SC;margin-bottom:8px';
-        prompt.textContent = question;
-        const response = document.createElement('div');
-        response.style.cssText = 'font:15px/1.7 -apple-system,PingFang SC';
-        response.textContent = answer;
-        block.append(prompt, response);
-        document.body.append(block);
-        block.scrollIntoView({block:'start'});
-        return document.body.scrollHeight;
-        """
+        let edge = bottomColors.first ?? Self.loadingColor
+        let rgb = [edge.redComponent, edge.greenComponent, edge.blueComponent].map { Int($0 * 255) }
+        let args: [String: Any] = ["question": question, "answer": answer,
+                                   "dark": ink(edge) == .white, "rgb": rgb]
         turnStatus = nil
         layoutFooter()
-        page.callAsyncJavaScript(script, arguments: ["question": question, "answer": answer],
+        page.callAsyncJavaScript(TurnLayout.append, arguments: args,
                                  in: nil, in: .defaultClient) { [weak self, weak page] result in
             guard let self, let page, self.web === page else { return }
             guard case .success(let value) = result, let height = value as? NSNumber else {
@@ -1041,7 +1088,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 return
             }
             self.renderedText += "\n\n" + question + "\n" + answer
-            self.fitContent(CGFloat(height.doubleValue), in: page)
+            let limit = (self.window.screen?.visibleFrame.height ?? 900) * 0.62
+            self.fitContent(min(CGFloat(height.doubleValue), limit / page.pageZoom), in: page)
             self.onStateChange?(true, self.currentCardText)
         }
     }

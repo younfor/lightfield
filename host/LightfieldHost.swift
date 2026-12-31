@@ -5,7 +5,7 @@
 // Build with:
 //   swiftc -O -framework AppKit -framework QuartzCore -framework WebKit \
 //     LightfieldHost.swift PanelCore.swift MarkdownRenderer.swift \
-//     OverlayCanvas.swift NotesWindow.swift Captions.swift Lightfield.swift \
+//     OverlayCanvas.swift NotesWindow.swift Captions.swift TurnLayout.swift Lightfield.swift \
 //     -o lightfield-host
 import AppKit
 import Darwin
@@ -260,6 +260,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "lightfieldActive": lightfield.active,
                 "directCardReplies": true,
                 "compactCanvas": true,
+                "livingReplies": true,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,
