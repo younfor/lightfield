@@ -10,6 +10,15 @@ class LightfieldSurface: NSView {
     }
 }
 
+private final class LightfieldReplyField: NSTextField {
+    var onClick: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+        super.mouseDown(with: event)
+    }
+}
+
 /// Native draggable header bar above the Lightfield canvas.
 /// Allows effortless normal dragging (no modifier key), double-click to minimize/restore,
 /// and houses all action buttons completely outside the HTML canvas so content is never obscured.
@@ -102,7 +111,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private static let loadingColor = NSColor(srgbRed: 0.065, green: 0.116, blue: 0.16, alpha: 1)
     private var edgeColors: [NSColor] = []
     private var buttonInk = NSColor.white
-    private static let bottomAreaHeight: CGFloat = 32
+    private static let statusHeight: CGFloat = 28
+    private static let composerHeight: CGFloat = 38
+    private static let bottomAreaHeight: CGFloat = statusHeight + composerHeight + 10
     let footer = LightfieldSurface()
     private let separator = CALayer()
     private let timerLabel = NSTextField(labelWithString: "")
@@ -135,7 +146,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         layoutFooter()
     }
     @objc private func voiceClicked() {
-        if replyOpen { closeReplyBar() }
+        if replyActive { closeReplyBar() }
         holdForConversation()
         onVoice?()
     }
@@ -144,15 +155,17 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private let quoteChip = NSView()
     private let quoteLabel = NSTextField(labelWithString: "")
     private let quoteClearButton = NSButton()
-    private let replyInput = NSTextField()
+    private let replyInput = LightfieldReplyField()
     private let replySendButton = NSButton()
     private var web: LightfieldWebView?
     private var designSize = NSSize.zero
     private var baseCanvasFrame = NSRect.zero
     private var extraBottomHeight: CGFloat = 0
-    private var replyOpen = false
+    // The field is always visible on a rendered card. Only a deliberate edit
+    // claims keyboard focus or cancels a caller-specified countdown.
+    private var replyActive = false
     private var replySession = 0
-    var editingReply: Bool { replyOpen && replyInput.currentEditor() != nil }
+    var editingReply: Bool { replyActive && replyInput.currentEditor() != nil }
     private var activeQuote = ""
     private(set) var minimized = false
     private var expandedFrame = NSRect.zero
@@ -278,6 +291,14 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func setupReplyBar() {
         replyBar.isHidden = true
+        replyBar.wantsLayer = true
+        replyBar.layer?.cornerRadius = 11
+        replyBar.layer?.borderWidth = 1
+        replyInput.onClick = { [weak self] in
+            guard let self, !self.replyActive else { return }
+            self.openReplyBar(quote: "")
+        }
+        replyInput.setAccessibilityLabel("追问这张卡片")
 
         quoteChip.wantsLayer = true
         quoteChip.layer?.backgroundColor = NSColor(calibratedRed: 0.11, green: 0.34, blue: 0.40, alpha: 0.88).cgColor
@@ -343,7 +364,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         if minimized {
             restore()
         }
-        if replyOpen {
+        if replyActive {
             closeReplyBar()
         } else {
             openReplyBarCapturingSelection()
@@ -353,11 +374,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     @objc private func clearQuoteClicked() {
         activeQuote = ""
         layoutReplyBar()
-        updateReplyPlaceholder()
     }
 
     @objc private func submitReplyClicked() {
-        guard replyOpen else { return }
+        guard replyActive else { return }
         let q = replyInput.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let quote = activeQuote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -381,7 +401,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     func minimize() {
         guard !minimized, active || preparing, let root = window.contentView else { return }
         countdown.cancel()
-        if replyOpen { closeReplyBar() }
+        if replyActive { closeReplyBar() }
         onEndConversation?()
         expandedFrame = window.frame
         minimized = true
@@ -535,7 +555,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         closeButton.contentTintColor = buttonInk
         voiceButton.contentTintColor = buttonInk
         if !minimized { minimizeButton.contentTintColor = buttonInk }
-        if !replyOpen { replyButton.contentTintColor = buttonInk }
+        if !replyActive { replyButton.contentTintColor = buttonInk }
         copyButton.contentTintColor = buttonInk
         CATransaction.commit()
     }
@@ -549,7 +569,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func openReplyBarCapturingSelection() {
-        guard !replyOpen, let page = web else { return }
+        guard !replyActive, let page = web else { return }
         // Request the selection while WebKit still has focus, but never gate
         // opening or typing on a round trip to its content process.
         replySession += 1
@@ -557,12 +577,11 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         if !page.isHidden {
             page.evaluateJavaScript("String(window.getSelection() || '').trim().slice(0, 480)") {
                 [weak self, weak page] value, _ in
-                guard let self, let page, self.web === page, self.replyOpen,
+                guard let self, let page, self.web === page, self.replyActive,
                       self.replySession == session, let text = value as? String,
                       !text.isEmpty else { return }
                 self.activeQuote = String(text.prefix(240))
                 self.layoutReplyBar()
-                self.updateReplyPlaceholder()
             }
         }
         openReplyBar(quote: "")
@@ -572,11 +591,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         if minimized { restore() }
         countdown.cancel()
         activeQuote = String(quote.prefix(240))
-        replyOpen = true
-        replyBar.isHidden = false
+        replyActive = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right.fill", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
         layoutReplyBar()
-        updateReplyPlaceholder()
         // Presentations use orderFrontRegardless without activation. Only an
         // explicit reply requests the keyboard and the native IME field editor.
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
@@ -584,21 +601,21 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         window.makeFirstResponder(replyInput)
         let session = replySession
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.replyOpen, self.replySession == session,
+            guard let self, self.replyActive, self.replySession == session,
                   self.window.isKeyWindow, !self.editingReply else { return }
             self.window.makeFirstResponder(self.replyInput)
         }
     }
 
     func closeReplyBar() {
-        guard replyOpen else { return }
-        replyOpen = false
+        guard replyActive else { return }
+        replyActive = false
+        replySession += 1
         window.makeFirstResponder(nil)
         activeQuote = ""
-        replyBar.isHidden = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: buttonInk)
         applyExtraBottomHeight(0)
-        updateStrip()
+        layoutFooter()
         if let page = web {
             window.makeFirstResponder(page)
         }
@@ -606,8 +623,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
 
     private func updateReplyPlaceholder() {
         let hint = activeQuote.isEmpty
-            ? "对这张卡片追问或评论… (Enter 发送，Esc 取消)"
-            : "针对选中片段追问 / SideAsk… (Enter 发送)"
+            ? "继续追问…"
+            : "针对选中内容追问…"
         replyInput.placeholderAttributedString = NSAttributedString(
             string: hint,
             attributes: [
@@ -648,6 +665,9 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         var frame = window.frame
         frame.origin.y -= delta
         frame.size.height += delta
+        if let area = window.screen?.visibleFrame {
+            frame.origin.y = min(max(area.minY, frame.minY), area.maxY - frame.height)
+        }
         window.setFrame(frame, display: true)
         root.frame = NSRect(origin: .zero, size: frame.size)
         let canvasY = Self.bottomAreaHeight + extraBottomHeight
@@ -658,12 +678,25 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     private func layoutReplyBar() {
-        let hasQuote = !activeQuote.isEmpty
-        let height: CGFloat = hasQuote ? 68 : 38
-        applyExtraBottomHeight(height - Self.bottomAreaHeight)
-        let barW = footer.bounds.width
-        replyBar.frame = footer.bounds
+        applyExtraBottomHeight(activeQuote.isEmpty ? 0 : 30)
+        layoutFooter()
+    }
 
+    private func layoutComposer(ink: NSColor) {
+        replyBar.isHidden = !presented
+        guard presented else { return }
+        replyBar.frame = NSRect(x: 12, y: 10, width: footer.bounds.width - 24,
+                                height: Self.composerHeight + extraBottomHeight)
+        replyBar.layer?.backgroundColor = ink.withAlphaComponent(0.065).cgColor
+        let accent = ink == .white ? NSColor(srgbRed: 0.41, green: 0.9, blue: 0.82, alpha: 1)
+                                   : NSColor(srgbRed: 0.0, green: 0.39, blue: 0.34, alpha: 1)
+        replyBar.layer?.borderColor = (replyActive ? accent.withAlphaComponent(0.65)
+                                                    : ink.withAlphaComponent(0.18)).cgColor
+        replyInput.textColor = ink
+        replySendButton.contentTintColor = accent
+        updateReplyPlaceholder()
+        let hasQuote = !activeQuote.isEmpty
+        let barW = replyBar.bounds.width
         let padX: CGFloat = 12
         let sendSize: CGFloat = 24
         if hasQuote {
@@ -733,8 +766,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         pendingStatus = nil
         heldForConversation = false
         turnStatus = nil
-        if replyOpen {
-            replyOpen = false
+        if replyActive {
+            replyActive = false
             window.makeFirstResponder(nil)
         }
         activeQuote = ""
@@ -805,7 +838,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         page.onMinimize = { [weak self] in self?.toggleMinimize() }
         page.onDismiss = { [weak self] in
             guard let self else { return }
-            if self.replyOpen { self.closeReplyBar() } else { self.dismiss() }
+            if self.replyActive { self.closeReplyBar() } else { self.dismiss() }
         }
         web = page
         window.ignoresMouseEvents = false
@@ -976,8 +1009,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         layoutFooter()
     }
 
-    // One opaque surface touches the canvas. Only its contents change between
-    // rendering, countdown, reply editing and delivery feedback.
+    // Status and composer share a native footer outside the WebKit viewport.
     private func layoutFooter() {
         guard !minimized, let page = web, let layer = footer.layer as? CAGradientLayer else { return }
         let width = page.frame.width, height = page.frame.minY
@@ -990,18 +1022,12 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         separator.frame = CGRect(x: 14, y: height - 1, width: max(0, width - 28), height: 1)
         separator.backgroundColor = left.withAlphaComponent(0.11).cgColor
         CATransaction.commit()
-        timing.isHidden = replyOpen
-        timerLabel.isHidden = replyOpen || countdownText.isEmpty
-        if replyOpen {
-            replyInput.textColor = left
-            replySendButton.contentTintColor = right
-            updateReplyPlaceholder()
-            return
-        }
+        layoutComposer(ink: left)
+        timerLabel.isHidden = countdownText.isEmpty
         countdown.inlineColor = right.withAlphaComponent(0.72)
         timing.textColor = left.withAlphaComponent(0.66)
         let timerWidth: CGFloat = timerLabel.isHidden ? 0 : 92
-        let y = round((height - 16) / 2)
+        let y = presented ? height - (Self.statusHeight + 16) / 2 : round((height - 16) / 2)
         timerLabel.frame = NSRect(x: width - 14 - timerWidth, y: y, width: timerWidth, height: 16)
         timing.frame = NSRect(x: 14, y: y, width: max(0, width - 28 - timerWidth), height: 16)
         let steps = (turnStatus ?? pendingStatus).map { [$0] } ?? phases
@@ -1120,10 +1146,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
             }
             self.presented = true
             self.updateBarTitle()
-            if self.duration > 0, !self.replyOpen, !self.minimized, !self.heldForConversation {
+            if self.duration > 0, !self.replyActive, !self.minimized, !self.heldForConversation {
                 let current = self.generation
                 self.countdown.start(seconds: Double(self.duration)) { [weak self] in
-                    guard let self, self.generation == current, !self.replyOpen, !self.minimized else { return }
+                    guard let self, self.generation == current, !self.replyActive, !self.minimized else { return }
                     self.dismiss()
                 }
             }
