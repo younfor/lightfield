@@ -34,6 +34,12 @@ def _run_cli(*args: str, stdin_text: str | None = None, timeout: float = 30.0) -
 
 
 class TestLightfieldSanitizer(unittest.TestCase):
+    def test_native_disclosure_and_selectable_code(self):
+        snippet = '<details><summary>展开</summary><code data-lf-select>hello</code></details>'
+        self.assertTrue(lightfield.sanitize_standalone(snippet))
+        for attr in ('ontoggle="alert(1)"', 'onclick="x"', 'href="https://invalid.test"'):
+            self.assertFalse(lightfield.sanitize_standalone(snippet.replace('<details', '<details ' + attr)))
+
     def test_valid_render_fields_and_preview(self):
         out = preview.build_preview_payload()
         self.assertIn('lightfield', out)
@@ -69,6 +75,33 @@ class TestLightfieldSanitizer(unittest.TestCase):
         self.assertEqual(lightfield.sanitize_standalone(html, width=1400, height=200), {})
         self.assertEqual(lightfield.sanitize_standalone(html, width=480, height=50), {})
         self.assertEqual(lightfield.sanitize_standalone(html, width=480, height=900), {})
+
+
+class TestCanvasRouting(unittest.TestCase):
+    def test_legacy_and_interactive_hosts(self):
+        import runpy
+        from unittest.mock import Mock, patch
+
+        cli = runpy.run_path(str(CLI_PATH))
+        send = cli['dispatch_ipc']
+        sky, local = cli['SKYDIVE_CONTROL_SOCK'], cli['OVERLAY_SOCK']
+        for interactive in (True, False):
+            for op in ('lightfield_prepare', 'lightfield', 'lightfield_dismiss'):
+                def respond(sock, data, **kwargs):
+                    if data['op'] == 'status':
+                        if sock == sky:
+                            return {'ok': True, 'lightfieldInteractive': interactive}
+                        return {'lightfieldActive': True}
+                    return {'ok': True}
+
+                ipc = Mock(side_effect=respond)
+                with patch.dict(send.__globals__, _send_unix=ipc):
+                    self.assertTrue(send({'op': op})['ok'])
+                target, payload = ipc.call_args.args
+                self.assertEqual(target, sky if interactive else local)
+                self.assertEqual(payload['op'], op)
+                if op == 'lightfield':
+                    self.assertEqual(bool(payload.get('forwardReplyOnly')), not interactive)
 
 
 class TestStandaloneLightfieldE2E(unittest.TestCase):

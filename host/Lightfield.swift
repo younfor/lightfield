@@ -40,6 +40,8 @@ final class LightfieldWebView: WKWebView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Leave editing shortcuts, candidate confirmation and Esc to AppKit.
+        if window?.firstResponder is NSTextView { return false }
         if event.keyCode == 53 {
             onDismiss?()
             return true
@@ -87,7 +89,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private static let minimizedWidth: CGFloat = 272
     private static let minimizedHeight: CGFloat = 36
 
-    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 340), sharingType: .readOnly)
+    let window = Panel("SkyDive · Lightfield", size: NSSize(width: 640, height: 340), sharingType: .readOnly, nonactivating: false)
     let topBar = LightfieldDragBar()
     private let dragGrip = NSView()
     private let barTitle = NSTextField(labelWithString: "Lightfield")
@@ -106,6 +108,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     private var baseCanvasFrame = NSRect.zero
     private var extraBottomHeight: CGFloat = 0
     private var replyOpen = false
+    private var replySession = 0
+    var editingReply: Bool { replyOpen && replyInput.currentEditor() != nil }
     private var activeQuote = ""
     private(set) var minimized = false
     private var expandedFrame = NSRect.zero
@@ -148,6 +152,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     override init() {
         super.init()
         window.ignoresMouseEvents = false
+        // Keep the canvas passive on presentation, focus it on user interaction.
+        window.becomesKeyOnlyIfNeeded = false
         window.hasShadow = false
         window.sharingType = .readOnly
         window.level = .floating
@@ -311,6 +317,7 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     @objc private func submitReplyClicked() {
+        guard replyOpen else { return }
         let q = replyInput.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let quote = activeQuote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -392,7 +399,8 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             barTitle.stringValue = snippet.isEmpty ? "Lightfield · 已最小化" : "Lightfield · \(String(snippet.prefix(16)))"
         } else {
-            barTitle.stringValue = "Lightfield · 拖动移位"
+            barTitle.stringValue = topBar.bounds.width >= 440
+                ? "Lightfield · 拖动顶栏 · 选字后 ⌘C 复制" : "Lightfield"
         }
     }
 
@@ -447,16 +455,23 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
     }
 
     func openReplyBarCapturingSelection() {
-        guard let page = web, !page.isHidden else {
-            openReplyBar(quote: "")
-            return
+        guard !replyOpen, let page = web else { return }
+        // Request the selection while WebKit still has focus, but never gate
+        // opening or typing on a round trip to its content process.
+        replySession += 1
+        let session = replySession
+        if !page.isHidden {
+            page.evaluateJavaScript("String(window.getSelection() || '').trim().slice(0, 480)") {
+                [weak self, weak page] value, _ in
+                guard let self, let page, self.web === page, self.replyOpen,
+                      self.replySession == session, let text = value as? String,
+                      !text.isEmpty else { return }
+                self.activeQuote = String(text.prefix(240))
+                self.layoutReplyBar()
+                self.updateReplyPlaceholder()
+            }
         }
-        let script = "window.getSelection ? String(window.getSelection()).trim() : ''"
-        page.evaluateJavaScript(script) { [weak self] value, _ in
-            guard let self else { return }
-            let sel = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            self.openReplyBar(quote: sel)
-        }
+        openReplyBar(quote: "")
     }
 
     func openReplyBar(quote: String) {
@@ -469,13 +484,23 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right.fill", tint: NSColor(calibratedRed: 0.56, green: 0.90, blue: 0.83, alpha: 1))
         layoutReplyBar()
         updateReplyPlaceholder()
+        // Presentations use orderFrontRegardless without activation. Only an
+        // explicit reply requests the keyboard and the native IME field editor.
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(replyInput)
+        let session = replySession
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.replyOpen, self.replySession == session,
+                  self.window.isKeyWindow, !self.editingReply else { return }
+            self.window.makeFirstResponder(self.replyInput)
+        }
     }
 
     func closeReplyBar() {
         guard replyOpen else { return }
         replyOpen = false
+        window.makeFirstResponder(nil)
         activeQuote = ""
         replyBar.isHidden = true
         setButtonSymbol(replyButton, name: "bubble.left.and.text.bubble.right", tint: NSColor(white: 0.95, alpha: 0.95))
@@ -586,7 +611,10 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         countdown.cancel()
         minimized = false
         expandedFrame = .zero
-        replyOpen = false
+        if replyOpen {
+            replyOpen = false
+            window.makeFirstResponder(nil)
+        }
         activeQuote = ""
         extraBottomHeight = 0
         replyBar.isHidden = true
@@ -770,7 +798,18 @@ final class Lightfield: NSObject, WKNavigationDelegate, NSTextFieldDelegate {
         let doc = """
         <!doctype html><html lang="zh"><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
-        <style>*{box-sizing:border-box}body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;-webkit-user-select:text;user-select:text;cursor:text}svg{pointer-events:none;-webkit-user-select:none;user-select:none}::selection{background:rgba(142,229,212,0.38);color:#fff}</style>
+        <style>
+        *{box-sizing:border-box}
+        body{margin:0;overflow:hidden;overflow-wrap:anywhere;font:20px/1.55 'PingFang SC',sans-serif;cursor:text}
+        body,body *{-webkit-user-select:text!important;user-select:text!important}
+        svg,svg *{pointer-events:none}
+        svg text,svg tspan{pointer-events:visiblePainted!important;cursor:text}
+        [data-lf-select],[data-lf-select] *{-webkit-user-select:all!important;user-select:all!important;cursor:pointer}
+        summary,summary *{cursor:pointer}
+        summary:hover,summary:focus-visible,[data-lf-select]:hover{outline:2px solid #50bda9;outline-offset:-2px;border-radius:5px}
+        body:has(details[open]){overflow-y:auto}
+        ::selection{background:#1263b9;color:white;fill:white}
+        </style>
         <body>\(html)</body></html>
         """
         page.loadHTMLString(doc, baseURL: nil)
