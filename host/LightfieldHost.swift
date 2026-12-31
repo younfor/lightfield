@@ -97,7 +97,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
         notes.applyTheme(theme)
         lightfield.onVoice = { [weak self] in self?.openCanvasChat(voice: true) }
         lightfield.connectReplies(to: canvasChat)
-        markdownChat.onAnswer = { [weak self] question, answer in
+        markdownChat.onAnswer = { [weak self] question, answer, _ in
             guard let self else { return }
             self.overlay.updateCard(question: question, answer: answer)
         }
@@ -261,6 +261,7 @@ final class LightfieldHostApp: NSObject, NSApplicationDelegate {
                 "directCardReplies": true,
                 "compactCanvas": true,
                 "livingReplies": true,
+                "visualTurnsAvailable": true,
                 "conversationOpen": canvasChat.isOpen || markdownChat.isOpen,
                 "voiceActive": canvasChat.listening || markdownChat.listening,
                 "cardTalkAvailable": talkChip.isVisible,

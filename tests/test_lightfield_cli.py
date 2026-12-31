@@ -132,6 +132,24 @@ class TestCanvasRouting(unittest.TestCase):
             self.assertTrue(all(c.args[0] == cli['OVERLAY_SOCK'] for c in ipc.call_args_list))
             self.assertEqual(ipc.call_args.args[1], data)
 
+    def test_upgrade_between_cards_only(self):
+        import runpy
+        from unittest.mock import Mock, patch
+
+        send = runpy.run_path(str(CLI_PATH))['dispatch_ipc']
+        old = dict(mode='standalone', directCardReplies=True, livingReplies=True, lightfieldActive=False,
+                   lightfieldPreparing=False, overlayVisible=False, notesOpen=False, toastVisible=False,
+                   conversationOpen=False, voiceActive=False, cardTalkAvailable=False)
+        for flags in ({}, {'lightfieldActive': True}, {'voiceActive': True}, {'notesOpen': True},
+                      {'visualTurnsAvailable': True}, {'lightfieldActive': None}):
+            ipc = Mock(side_effect=[dict(old, **flags), {'ok':True}, {'ok':True}])
+            sock = Mock()
+            sock.exists.return_value = False
+            with patch.dict(send.__globals__, _send_unix=ipc, OVERLAY_SOCK=sock):
+                send({'op':'lightfield'}, overlay_sock=sock)
+            ops = [c.args[1]['op'] for c in ipc.call_args_list]
+            self.assertEqual('quit' in ops, not flags)
+
     def test_no_silent_downgrade_to_relay_host(self):
         import runpy
         from unittest.mock import Mock, patch

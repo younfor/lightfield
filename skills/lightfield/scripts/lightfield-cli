@@ -207,6 +207,18 @@ def dispatch_ipc(
                 host = _send_unix(overlay_sock, {'op': 'status'}, timeout=1)
                 if host and not host.get('directCardReplies'):
                     return {'ok': False, 'error': '请重启旧版 Lightfield 宿主，避免追问被转发'}
+                # Retire the immediately preceding host only between cards.
+                busy = ('lightfieldActive', 'lightfieldPreparing', 'overlayVisible', 'notesOpen',
+                        'toastVisible', 'conversationOpen', 'voiceActive', 'cardTalkAvailable')
+                if (auto_start and payload['op'] in ('lightfield_prepare', 'lightfield')
+                        and host and host.get('mode') == 'standalone' and host.get('livingReplies')
+                        and not host.get('visualTurnsAvailable')
+                        and all(host.get(key) is False for key in busy)):
+                    if (_send_unix(overlay_sock, {'op': 'quit'}) or {}).get('ok'):
+                        for _ in range(40):
+                            if not overlay_sock.exists():
+                                break
+                            time.sleep(0.025)
         elif payload['op'] == 'clear' and not standalone:
             local = _send_unix(overlay_sock, payload)
             return _send_unix(control_sock, payload) or local or {'ok': True, 'note': 'already_idle'}

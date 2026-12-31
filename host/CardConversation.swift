@@ -16,14 +16,15 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
     #endif
     private var source: [String: Any] = [:]
     private var context = ""
-    private var pending: [[String: String]] = []
+    private var pending: [[String: Any]] = []
     private var worker: Process?
     private var generation = 0
     private var speaking = ""
     var listening: Bool { voice.active }
     var isOpen: Bool { window.isVisible }
     var onFinish: (() -> Void)?
-    var onAnswer: ((String, String) -> Void)?
+    var onAnswer: ((String, String, [Any]?) -> Void)?
+    var useVisuals: (() -> Bool)?
     var onSource: (([String: Any]) -> Void)?
     var onStatus: ((String) -> Void)?
 
@@ -180,7 +181,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
         }
         onStatus?(worker == nil ? "正在发送…" : "等待上一条回复…")
         append("你", text)
-        pending.append(["question":text, "quote":quote])
+        pending.append(["question":text, "quote":quote, "visual":useVisuals?() ?? false])
         startNext()
     }
 
@@ -226,7 +227,7 @@ final class CardConversation: NSObject, NSTextFieldDelegate {
                         }
                         if let answer = event["answer"] as? String {
                             self.append("SuperA", answer)
-                            self.onAnswer?(question, answer)
+                            self.onAnswer?(question, answer, event["visual"] as? [Any])
                             self.worker = nil
                             self.startNext()
                         } else if let error = event["error"] as? String {
@@ -264,8 +265,9 @@ extension Lightfield {
         }
         chat.onSource = { [weak self] source in self?.showSource(source) }
         chat.onStatus = { [weak self] message in self?.setTurnStatus(message) }
-        chat.onAnswer = { [weak self] question, answer in
-            self?.appendTurn(question: question, answer: answer)
+        chat.useVisuals = { [weak self] in self?.visualTurns ?? false }
+        chat.onAnswer = { [weak self] question, answer, visual in
+            self?.appendTurn(question: question, answer: answer, visual: visual)
         }
         onEndConversation = { [weak chat] in chat?.close() }
     }

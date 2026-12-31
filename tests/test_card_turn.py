@@ -7,7 +7,7 @@ import subprocess
 import threading
 import unittest
 
-from lib.card_turn import turn, answer_for, original
+from lib.card_turn import turn, answer_for, original, visual_reply, VISUAL_HINT
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +63,33 @@ class Fixture:
 
 
 class CardTurns(unittest.TestCase):
+    def test_visual_per_turn_no_relay(self):
+        service = Fixture()
+        base = service.chat
+        def illustrated():
+            view = base()
+            if service.sends:
+                view['messages'][-1]['text'] = '结论\n\x60\x60\x60lightfield\n<div>图<svg viewBox="0 0 80 60"><path d="M1 1L5 5"/></svg></div>\n\x60\x60\x60'
+            return view
+        service.chat = illustrated
+        for _ in range(2):
+            reply = service.run(source=SOURCE, visual=True, quote='图中')[-1]
+            self.assertEqual(reply['answer'], '结论')
+            self.assertEqual(reply['visual'][2][1][0], 'svg')
+            self.assertEqual(service.plans[-1]['text'], '展开\n\n引用：图中' + VISUAL_HINT)
+            self.assertEqual(service.plans[-1]['currentSessionId'], 't7')
+        normal = service.run(source=SOURCE, visual=False)[-1]
+        self.assertNotIn('visual', normal)
+        self.assertEqual(service.plans[-1]['text'], '展开')
+        self.assertEqual(len(service.sends), 3)
+
+    def test_bad_visual_preserves_answer(self):
+        for code in ['<div>未闭合','<script>x</script>', '<div onclick="bad()"/>',
+                     '<div style="background:url(x)"/>','<svg><foreignObject/></svg>',
+                     '<!DOCTYPE div><div/>','<div>'*30+'</div>'*30,'<div>'+'x'*25000+'</div>']:
+            self.assertEqual(visual_reply('原文\n\x60\x60\x60lightfield\n'+code+'\n\x60\x60\x60'),{'answer':'原文'})
+        self.assertEqual(visual_reply('普通回答'),{'answer':'普通回答'})
+
     def test_exact_target_not_latest_and_no_old_echo(self):
         service = Fixture()
         self.assertEqual(service.run(source=SOURCE)[-1], {'answer': '新回复'})

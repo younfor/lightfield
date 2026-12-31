@@ -128,6 +128,31 @@ enum TurnLayout {
       text.style.whiteSpace = 'pre-wrap';
       inline(text,heading ? heading[1] : line);
     }
+    // Optional art arrives as a validated tree. Rebuild it in a clipped,
+    // isolated region. Never execute answer markup or alter the original page.
+    if (visual.length) {
+      const panel = document.createElement('section');
+      panel.style.cssText = 'contain:content;isolation:isolate;overflow:auto;max-height:70vh;border-radius:12px;margin-top:10px';
+      const mount = (parent, node, svg) => {
+        if (typeof node==='string') { parent.append(node); return; }
+        const [tag,attrs,children] = node;
+        svg = svg || tag==='svg';
+        const el = svg ? document.createElementNS('http://www.w3.org/2000/svg',tag) : document.createElement(tag);
+        for (const [key,value] of Object.entries(attrs)) {
+          if (key==='style') {
+            el.style.cssText = value;
+            el.style.removeProperty('position');
+          } else el.setAttribute(key,value);
+        }
+        if (tag==='svg') el.style.maxWidth='100%';
+        for (const child of children) mount(el,child,svg);
+        parent.append(el);
+      };
+      try {
+        mount(panel,visual,false);
+        body.append(panel);
+      } catch (_) { /* Keep the independently readable answer. */ }
+    }
     // Keep manually reopened history intact. Fold only the last automatic turn.
     const previous = thread.lastElementChild;
     if (previous && !previous.hasAttribute('data-revisited') && !previous.contains(getSelection().anchorNode))
