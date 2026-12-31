@@ -1,0 +1,135 @@
+"""No live inventory, model, microphone or account required."""
+import json
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+import subprocess
+import threading
+import unittest
+
+from lib.card_turn import turn, answer_for, original
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = dict(id='t7', createdAt=57, harness='codex', revision='a')
+OTHER = dict(id='t71', createdAt=80, harness='codex', title='t7')
+
+
+class Fixture:
+    def __init__(self, sessions=None):
+        self.sessions = [OTHER, SOURCE] if sessions is None else sessions
+        self.plans, self.sends = [], []
+        self.delivery = 'sent'
+        self.wrong = False
+        self.target = SOURCE
+
+    def http(self, base, method, path, payload=None, **kwargs):
+        if path == '/api/skydive/source':
+            return 200, dict(source=SOURCE)
+        if path == '/api/sessions':
+            return 200, dict(sessions=self.sessions, harnesses=[dict(id='codex', available=True)])
+        if path.endswith('/chat'):
+            return 200, self.chat()
+        if path == '/api/route/plan':
+            self.plans.append(payload)
+            if payload.get('createOnly'):
+                self.target = dict(id='t8', createdAt=70, harness='codex')
+                self.sessions.append(self.target)
+                return 200, dict(action='create', routeId='r')
+            return 200, dict(action='continue', routeId='r',
+                             sessionId='t71' if self.wrong else payload['currentSessionId'])
+        if path == '/api/route/dispatch':
+            self.sends.append(payload)
+            if self.delivery == 'startup' and not payload.get('startupThreadId'):
+                return 200, dict(session=self.target, delivery='draft', waitingFor='codex-startup')
+            return 200, dict(session=self.target, delivery='sent' if self.delivery == 'startup' else self.delivery)
+        raise AssertionError(path)
+
+    def chat(self):
+        if self.delivery == 'startup' and len(self.sends) == 1:
+            return dict(threadId='native-synthetic', status='ready', messages=[])
+        msgs = [dict(role='user', id='u1', text='展开'), dict(role='assistant', id='a1', text='上一次')]
+        if self.sends:
+            msgs.extend([dict(role='user', id='turn' + str(len(self.sends)), text=self.plans[-1]['text']),
+                         dict(role='assistant', text='新回复')])
+        return dict(status='ready', messages=msgs)
+
+    def run(self, **data):
+        events = []
+        cli = {'_http_json': self.http, '_fetch_inventory': lambda base: self.http(base,'GET','/api/sessions')}
+        turn(cli, dict(question='展开', card='卡片', **data),
+             lambda **item: events.append(item), wait=lambda _: None)
+        return events
+
+
+class CardTurns(unittest.TestCase):
+    def test_exact_target_not_latest_and_no_old_echo(self):
+        service = Fixture()
+        self.assertEqual(service.run(source=SOURCE)[-1], {'answer': '新回复'})
+        self.assertEqual(service.plans[0]['currentSessionId'], 't7')
+        self.assertEqual(service.plans[0]['text'], '展开')
+        self.assertNotIn('createOnly', service.plans[0])
+
+    def test_recycled_or_missing_id_creates_once_then_reuses(self):
+        service = Fixture([OTHER, dict(SOURCE, createdAt=99)])
+        bound = service.run(source=SOURCE)[0]['source']
+        self.assertEqual(bound['id'], 't8')
+        self.assertIn('卡片', service.plans[0]['text'])
+        service.run(source=bound, quote='第一项')
+        self.assertEqual(service.plans[1]['currentSessionId'], 't8')
+        self.assertIn('第一项', service.plans[1]['text'])
+        self.assertIsNone(original([dict(SOURCE, archived=True)], SOURCE))
+
+    def test_wrong_route_or_ambiguous_receipt_does_not_resend(self):
+        service = Fixture()
+        service.wrong = True
+        with self.assertRaises(ValueError):
+            service.run(source=SOURCE)
+        self.assertFalse(service.sends)
+        service.wrong = False
+        service.delivery = 'draft'
+        with self.assertRaises(ValueError):
+            service.run(source=SOURCE)
+        self.assertEqual(len(service.sends), 1)
+
+    def test_cold_start_only_resumes_same_confirmed_unsent_route(self):
+        service = Fixture([])
+        service.delivery = 'startup'
+        service.run()
+        self.assertEqual(service.sends, [dict(routeId='r'), dict(routeId='r', startupThreadId='native-synthetic')])
+
+    def test_parent_source_reuses_terminal(self):
+        service = Fixture()
+        service.run(source={'parents':[12, 34], 'issuedAt': 100})
+        self.assertEqual(service.plans[0]['currentSessionId'], SOURCE['id'])
+
+    def test_unrelated_turn_never_shown(self):
+        self.assertFalse(answer_for([dict(role='user', text='展开', id='1'),
+                                     dict(role='user', text='另一个问题', id='2'),
+                                     dict(role='assistant', text='不相关')], '展开', set()))
+
+    def test_personal_cli_against_fake_loopback(self):
+        cli = Path(os.environ.get('LIGHTFIELD_SUPERA_CLI') or
+                   Path.home()/'personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli')
+        if not cli.is_file():
+            self.skipTest('personal SuperA CLI not installed')
+        fixture = Fixture()
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = self.rfile.read(int(self.headers.get('content-length', 0)))
+                code, result = fixture.http(None, self.command, self.path, json.loads(body) if body else None)
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode())
+            do_POST = do_GET
+            def log_message(self, *args):
+                pass
+        with HTTPServer(('127.0.0.1', 0), Handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                data = {'source':dict(SOURCE, port=server.server_port), 'question':'展开'}
+                result = subprocess.run(['/usr/bin/python3','-IBu',str(ROOT/'lib/card_turn.py')],
+                                        input=json.dumps(data), text=True, capture_output=True, timeout=8)
+                self.assertEqual(json.loads(result.stdout.splitlines()[-1]), {'answer':'新回复'})
+            finally:
+                server.shutdown()

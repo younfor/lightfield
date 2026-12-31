@@ -54,6 +54,7 @@ final class AnnotationOverlay: NSObject {
     private var activeStrokeLayer: CAShapeLayer?
     private let countdown = DismissCountdown()
     var countdownText: String { countdown.visibleText }
+    func holdForConversation() { countdown.cancel() }
     private var sequence: Int = 0
 
     override init() {

@@ -2,7 +2,7 @@
 
 > 脱离对话框的 macOS 原生桌面呈现层与通用 Agent Skill：为每次回答现场渲染 **静态 HTML + 内联 SVG 画布**、**原生 Markdown 备注卡**、**置顶 Markdown 便签**、**轻量气泡** 与 **屏幕标注**。
 
-- **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**零麦克风权限、零录屏权限、零 API Key**，空闲 5 分钟自动退出。
+- **零依赖独立可用**：原生 Swift (`AppKit` + `QuartzCore` + `WebKit`)，首次调用自动按源码哈希编译缓存，**展示无需麦克风、录屏权限或 API Key**，空闲 5 分钟自动退出。
 - **严格安全沙盒**：白名单 HTML/SVG 校验 + 非持久 `WKWebView` + `allowsContentJavaScript = false` + `CSP default-src 'none'; style-src 'unsafe-inline'`；禁止 `<script>`、事件处理器、外链、图片/iframe、`url()`/`data:`；正文溢出或为空时自动回退纯文本。
 - **渐进式呈现**：0.1s 出现画布轮廓 → 正文立即浮现可读 → WebKit 完成排版与 SVG 矢量入场，底部附原生渲染耗时条。
 - **无缝接入 SkyDive**：支持交互画布的 [SkyDive](https://github.com/younfor/skydive) 在线时复用其浮层。旧版在线时，默认由独立宿主呈现画布，追问仍转发且不另外落盘。使用 `lightfield-cli status` 的 `canvas_mode` 查看画布路由。
@@ -20,6 +20,14 @@ cd lightfield
 - `~/.agents/skills/lightfield`（并自动软链到已存在的 `~/.claude/skills/lightfield` 与 `~/.codex/skills/lightfield`）
 
 独立宿主的定时画布和 Markdown 卡片在右下方显示「N 秒后关闭」，最后 5 秒变为橙色。设为 `--duration 0` 或使用 `card --sticky` 可常驻。打开画布追问时会取消自动关闭。
+
+## 不启动 SkyDive 也能追问
+
+独立画布的麦克风和 Markdown 卡片的「语音对话」都会打开本机对话面板。只在主动开启语音时申请麦克风和语音识别权限。中文听写在本机完成，停顿后发送文字，可持续多轮。也可以直接打字。点「暂停听写」停止收音，点「结束对话」或按 Esc 同时丢弃尚未发送的队列。已投递的消息仍保留在 SuperA 中。
+
+请保持本机 SuperA 可用。独立宿主通过个人版 `supera-cli` 的本机接口投递，默认从 `~/personal/skydive/pipeline_lab/skills/supera/scripts/supera-cli` 加载。其他安装位置可在启动宿主前设置 `LIGHTFIELD_SUPERA_CLI` 指向受信任的 Python 版脚本。非默认端口可设置 `SUPERA_PORT`。
+
+从 SuperA 发卡会带上会话身份。命令行发卡会在首次追问时尝试匹配发卡终端，也可在子命令前明确传入 `--supera-session t1 --supera-created-at <毫秒时间戳>`。原会话不可用或未匹配时，为该卡新建一个会话，首次附上最多 2000 字卡片正文作为参考。后续沿用同一会话。投递结果不明时暂停，避免自动重发。
 
 ### 文字选择和交互
 
